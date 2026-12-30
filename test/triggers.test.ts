@@ -189,6 +189,15 @@ describe('a local call', () => {
     routines.save({ id: r.id, name: 'Build', agentId: 'a1', conversationId: 'c1', prompt: 'x', schedule: { days: [], time: '' }, trigger: { kind: 'webhook', token: '' }, enabled: true })
     expect((db.routine(r.id)!.trigger as { token: string }).token).toBe(token)
   })
+
+  it('tells the agent a long local call was cut, and by how much', async () => {
+    const r = create({ kind: 'webhook', token: '' })
+    const token = (db.routine(r.id)!.trigger as { token: string }).token
+    expect(routines.webhook(token, `${'x'.repeat(6_000)}CUT-TAIL`)).toBe('ok')
+    await settle()
+    expect(turns[0]!.prompt).toContain('[… evento cortado: mostrando os primeiros 6000 de 6008 caracteres]')
+    expect(turns[0]!.prompt).not.toContain('CUT-TAIL')
+  })
 })
 
 describe('eventItems', () => {
@@ -197,6 +206,17 @@ describe('eventItems', () => {
     expect(eventItems(JSON.stringify({ data: { workflow_runs: [{ id: 1, name: 'build' }] } })).map((i) => i.key)).toEqual(['1'])
     expect(eventItems(JSON.stringify({ issues: [{ id: 'OAB-65', uuid: '8ab2d95b-c681-4106-8728-d2487ec5d958', title: 'Artigo no toque' }], hasNextPage: true })).map((i) => i.title)).toEqual(['OAB-65 · Artigo no toque']) // Linear's MCP
     expect(eventItems('3 issues abertas')).toEqual([expect.objectContaining({ whole: true, title: 'a resposta mudou' })])
+  })
+
+  it('marks a cut item body and says how much was cut', () => {
+    const raw = JSON.stringify([{ id: '1', title: 'Big', body: 'x'.repeat(7_000) }])
+    const json = JSON.stringify(JSON.parse(raw)[0], null, 1)
+    expect(eventItems(raw)[0]!.body).toBe(`${json.slice(0, 6_000)}\n[… evento cortado: mostrando os primeiros 6000 de ${json.length} caracteres]`)
+    expect(eventItems('x'.repeat(7_000))[0]!.body).toBe(`${'x'.repeat(6_000)}\n[… evento cortado: mostrando os primeiros 6000 de 7000 caracteres]`)
+  })
+
+  it.each([5_999, 6_000, 6_001])('cuts only past the limit, at %i characters', (n) => {
+    expect(eventItems('x'.repeat(n))[0]!.body).toBe(n > 6_000 ? `${'x'.repeat(6_000)}\n[… evento cortado: mostrando os primeiros 6000 de ${n} caracteres]` : 'x'.repeat(n))
   })
 })
 

@@ -104,7 +104,11 @@ const MAX_SEEN = 500 // item ids remembered per connector trigger
 // A lent computer (shared/node-link.ts) is reached only by an agent working for its person; a check that
 // runs on its own, for whoever made the routine, would read it for someone else.
 const NOT_A_TRIGGER = (): string => L('core.routines.lentComputerCantBeATrigger')
-export const MAX_EVENT_CHARS = 6_000
+const MAX_EVENT_CHARS = 6_000
+// Events reach the agent cut at MAX_EVENT_CHARS; the marker tells the agent how much was left out.
+export function clipEvent(text: string): string {
+  return text.length > MAX_EVENT_CHARS ? `${text.slice(0, MAX_EVENT_CHARS)}\n${L('core.routines.eventCutShowedMaxcharsOfTextcount', { maxChars: MAX_EVENT_CHARS, textCount: text.length })}` : text
+}
 const MAX_QUEUED = 20 // calls from outside waiting for a routine's run to end
 
 // Learning a service name or recording a poll is bookkeeping, not a new trigger.
@@ -354,7 +358,7 @@ export class Routines {
     if (!r || !r.enabled) return 'unknown'
     if (this.running.has(r.id)) return 'busy'
     const text = body.trim()
-    this.fire(r.id, { scheduledAt: this.now(), late: false, event: { source: L('core.routines.localCall'), title: text.split('\n')[0]!.slice(0, 120) || L('core.routines.callWithNoContent'), body: text.slice(0, MAX_EVENT_CHARS) || L('core.routines.empty') } })
+    this.fire(r.id, { scheduledAt: this.now(), late: false, event: { source: L('core.routines.localCall'), title: text.split('\n')[0]!.slice(0, 120) || L('core.routines.callWithNoContent'), body: clipEvent(text) || L('core.routines.empty') } })
     return 'ok'
   }
 
@@ -792,10 +796,10 @@ export function eventItems(text: string): EventItem[] {
   try {
     data = JSON.parse(text)
   } catch {
-    return [{ key: hash(text), title: L('core.routines.answerChanged'), body: text.slice(0, MAX_EVENT_CHARS), whole: true }]
+    return [{ key: hash(text), title: L('core.routines.answerChanged'), body: clipEvent(text), whole: true }]
   }
   const list = findList(data, 0)
-  if (!list) return [{ key: hash(text), title: L('core.routines.answerChanged'), body: text.slice(0, MAX_EVENT_CHARS), whole: true }]
+  if (!list) return [{ key: hash(text), title: L('core.routines.answerChanged'), body: clipEvent(text), whole: true }]
   return list.map((o) => {
     const pick = (...keys: string[]): string | undefined => keys.map((k) => o[k]).find((v): v is string | number => typeof v === 'string' || typeof v === 'number')?.toString()
     const json = JSON.stringify(o, null, 1)
@@ -803,7 +807,7 @@ export function eventItems(text: string): EventItem[] {
     const title = pick('title', 'name', 'subject', 'summary') ?? id ?? json.slice(0, 80)
     // Linear's id is already the readable one (OAB-65); a uuid isn't.
     const ref = pick('identifier', 'number', 'key') ?? (id && id.length <= 20 && !/^[0-9a-f-]+$/i.test(id) ? id : undefined)
-    return { key: id ?? hash(json), title: ref && ref !== title ? `${ref} · ${title}` : title, body: json.slice(0, MAX_EVENT_CHARS) }
+    return { key: id ?? hash(json), title: ref && ref !== title ? `${ref} · ${title}` : title, body: clipEvent(json) }
   })
 }
 
