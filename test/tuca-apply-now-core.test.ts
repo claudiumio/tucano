@@ -407,3 +407,18 @@ describe('J. a field + skill card is refused before the field is applied, once t
     await ana.call('updateSettings', { patch: { tucaApplyNow: null } })
   })
 })
+
+describe('K. a skill for all keeps the Tuca following when one agent is unticked', () => {
+  it('leaves the Tuca on the skill and takes only the unticked agent off it', async () => {
+    const s = await snap()
+    const nina = s.agents.find((a) => a.handle === 'nina')!
+    const tucaId = s.agents.find((a) => a.kind === 'tuca')!.id
+    await ana.call('saveSkill', { skill: { name: 'para-todos', description: 'quando usar', body: 'receita', agents: [] } })
+    const m = await reply(ana, tuca.conversationId, 'tire a nina da skill `para-todos`')
+    expect(proposalsOf(m.run).map((p) => [p.kind, p.state ?? null])).toEqual([['agent', 'applied']])
+    const expected = (await snap()).agents.filter((a) => !a.archived && a.id !== nina.id).map((a) => a.id).sort()
+    const k = (await snap()).skills.find((x) => x.name === 'para-todos')!
+    expect(k.agents).toContain(tucaId)
+    expect(k.agents.sort()).toEqual(expected)
+  })
+})

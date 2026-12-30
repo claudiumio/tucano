@@ -24,6 +24,7 @@ const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
 const agent = (id: string, name: string): Agent => ({ id, name, handle: name.toLowerCase(), role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false, owner: 'ana' })
 const iris = agent('a1', 'Iris')
 const bob = agent('a2', 'Bob')
+const tuca: Agent = { ...agent('a3', 'Tuca'), kind: 'tuca' }
 const forAll: Skill = { id: 'k1', name: 'testes', description: 'Quando testar', body: 'Rode os testes.', agents: [], state: 'active', createdAt: 0, updatedAt: 0 }
 
 let root: Root
@@ -56,6 +57,20 @@ describe("unticking a skill on an agent's page", () => {
 
   // With no one else on the team, "everyone but this agent" is no one, and an empty list means
   // everyone again: the box can't be unticked here, the same as when this agent is the last to follow it.
+  // The Tuca follows a skill for all too, so taking the only team agent off it leaves the Tuca following.
+  it('takes it off this agent when the Tuca still follows it for all', async () => {
+    await show([iris, tuca])
+    expect(box().hasAttribute('disabled')).toBe(false)
+    await untick()
+    expect(saveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'k1', agents: ['a3'] }))
+  })
+
+  it('keeps the Tuca following a skill for all when another agent is unticked', async () => {
+    await show([iris, bob, tuca])
+    await untick()
+    expect(saveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'k1', agents: ['a2', 'a3'] }))
+  })
+
   it("can't be done when this agent is the whole team, and the box says why", async () => {
     await show([iris])
     expect(box().hasAttribute('disabled')).toBe(true)

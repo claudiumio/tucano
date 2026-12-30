@@ -88,6 +88,13 @@ describe("the Tuca's proposals for what exists", () => {
     expect(proposalFrom('propose_agent_change', { agent: 'lia', skills: [{ skill: 'geral', on: true }] }, everyone).error).toContain('Nada mudaria')
   })
 
+  it('takes the only team agent off a skill for all while the Tuca still follows it', () => {
+    const skill = (id: string, name: string, agents: string[] = []): Skill => ({ id, name, description: 'quando usar', body: 'receita', agents, state: 'active', createdAt: 0, updatedAt: 0 })
+    const tuca = { ...agent('t-tuca', 'tuca'), kind: 'tuca' as const }
+    const withTuca = { ...ctx, agents: [lia], everyone: [lia, tuca], skills: [skill('s2', 'geral')] }
+    expect(proposalFrom('propose_agent_change', { agent: 'lia', skills: [{ skill: 'geral', on: false }] }, withTuca).proposal).toMatchObject({ skills: [{ skillId: 's2', on: false }] })
+  })
+
   it('refuses to take the whole team off a skill for all, as the agent page does', () => {
     const skill = (id: string, name: string, agents: string[] = []): Skill => ({ id, name, description: 'quando usar', body: 'receita', agents, state: 'active', createdAt: 0, updatedAt: 0 })
     // Lia is the whole team: "everyone but Lia" is empty, and an empty list is everyone again.
