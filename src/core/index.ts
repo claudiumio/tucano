@@ -4939,7 +4939,7 @@ const api: Handlers = {
   },
   docSearch: ({ q, folderId }, ctx) => viaDocs(() => docs.search(ctx.person, q, folderId)),
   // One search every SEARCH_GAP_MS per person and one at a time for everyone (SearchGate): the screen waits for
-  // typing to stop, and a loop on /rpc doesn't keep the core busy for everyone. Held back, it throws 'busy'.
+  // typing to stop, and a loop on /rpc doesn't keep the core busy for everyone. Held back, it rejects with 'busy'.
   searchMessages: ({ q, conversationId }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q, undefined, conversationId)),
   docByArtifact: (_p, ctx) => viaDocs(() => docs.docByArtifact(ctx.person)),
   docDecide: async ({ id, ok, note, version }, ctx) => {

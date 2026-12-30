@@ -17,12 +17,12 @@ const SHOW = 8 // hits handed back (what the screen shows)
 // doesn't say so.
 const WINDOW_DAYS = 180
 
-export function searchMessages(db: Db, people: People, person: Person, q: string, max = SHOW, conversationId?: string): MessageHit[] {
+export async function searchMessages(db: Db, people: People, person: Person, q: string, max = SHOW, conversationId?: string): Promise<MessageHit[]> {
   const query = q.trim().slice(0, MAX_QUERY)
   if (query.length < MIN) return []
   const convs = db.conversations(person.id).filter((c) => (conversationId === undefined || conversationId === c.id) && people.canSeeConversation(person, c))
   const byId = new Map(convs.map((c) => [c.id, c]))
-  const found = db.searchMessages(query, convs.map((c) => c.id), SCAN, Date.now() - WINDOW_DAYS * 86_400_000)
+  const found = await db.searchMessages(query, convs.map((c) => c.id), SCAN, Date.now() - WINDOW_DAYS * 86_400_000)
   // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
   const groups = new Map<string, typeof found>()
   for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
@@ -59,10 +59,10 @@ export function snippetOf(text: string, q: string, before = 50, after = 90): str
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 
-// One search at a time in the whole core, and not many in a row. Held back, it throws 'busy' (the screen tries
-// again), never [], which the screen would show as "Nothing matching". The database is synchronous: the
-// "running" flag only catches a search called from inside another; the real guard is the pause after each
-// one, as long as it took (up to MAX_PAUSE_MS), when no other starts and everyone else's requests go on.
+// One search at a time in the whole core, and not many in a row. Held back, it rejects with 'busy' (the screen
+// tries again), never [], which the screen would show as "Nothing matching". The database yields between
+// batches so other requests keep running; the "running" flag keeps searches from overlapping, and the pause
+// after each one, as long as it took (up to MAX_PAUSE_MS), keeps the next from starting right away.
 const MAX_PAUSE_MS = 1_000
 export class SearchGate {
   private running = false
@@ -73,13 +73,13 @@ export class SearchGate {
     private readonly now: () => number = Date.now
   ) {}
 
-  run<T>(personId: string, search: () => T): T {
+  async run<T>(personId: string, search: () => T | Promise<T>): Promise<T> {
     const start = this.now()
     if (this.running || start < this.freeAt || start - (this.last.get(personId) ?? -Infinity) < this.gapMs) throw new Error('busy')
     this.running = true
     this.last.set(personId, start)
     try {
-      return search()
+      return await search()
     } finally {
       const end = this.now()
       this.running = false

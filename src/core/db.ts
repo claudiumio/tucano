@@ -1180,6 +1180,9 @@ const idList = (v: unknown): string[] => {
 // (besides core/message-search.ts's window of days). Older ones don't show, and the screen doesn't say so:
 // the price of not holding the core up (with 100,000 messages, reading them all took seconds, for everyone).
 export const SEARCH_SCAN_ROWS = 20_000
+// How many of those rows are read and folded between turns of the core's event loop, so one search doesn't
+// hold other requests back while it runs.
+export const SEARCH_BATCH_ROWS = 1_000
 
 export const monthStart = (now = new Date()): number => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
 
@@ -2435,20 +2438,37 @@ export class Db {
 
   // Messages whose text has `q`, without accents or case (%, _ and \ are plain letters), newest first, in these
   // conversations only and since `since`. Only the `scan` newest of them are read: the index on conversation
-  // and time picks them without touching the text, and the fold runs on those alone. Who may see each one is
-  // checked after (core/message-search.ts).
-  searchMessages(q: string, conversationIds: string[], limit: number, since = 0, scan = SEARCH_SCAN_ROWS): Message[] {
-    if (!q || !conversationIds.length) return []
+  // and time picks them without touching the text, and the fold runs on those alone, a batch at a time, so the
+  // core keeps answering other requests meanwhile. Who may see each one is checked after
+  // (core/message-search.ts).
+  async searchMessages(q: string, conversationIds: string[], limit: number, since = 0, scan = SEARCH_SCAN_ROWS): Promise<Message[]> {
+    if (!q || !conversationIds.length || limit <= 0) return []
     const like = `%${foldText(q).replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-    const rows = this.db
+    // One JSON value: the recent rowids cross into JavaScript in one row instead of thousands before any fold.
+    const packed = this.db
       .prepare(
-        `SELECT m.* FROM (
-           SELECT rowid AS r, at FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
-         ) AS recent CROSS JOIN messages m ON m.rowid = recent.r
-         WHERE tucano_fold(m.text) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
+        `SELECT json_group_array(r) AS rows FROM (
+           SELECT rowid AS r FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
+         )`
       )
-      .all(JSON.stringify(conversationIds), since, scan, like, limit) as Row[]
-    return rows.map((r) => this.toMessage(r))
+      .get(JSON.stringify(conversationIds), since, scan) as Row
+    const recent = JSON.parse(str(packed['rows'])) as number[]
+    const out: Message[] = []
+    for (let i = 0; i < recent.length && out.length < limit; i += SEARCH_BATCH_ROWS) {
+      const batch = recent.slice(i, i + SEARCH_BATCH_ROWS)
+      const rows = this.db
+        .prepare("SELECT rowid AS r, * FROM messages WHERE rowid IN (SELECT value FROM json_each(?)) AND tucano_fold(text) LIKE ? ESCAPE '\\'")
+        .all(JSON.stringify(batch), like) as Row[]
+      const byRow = new Map(rows.map((r) => [Number(r['r']), r]))
+      for (const r of batch) {
+        const row = byRow.get(r)
+        if (!row) continue
+        out.push(this.toMessage(row))
+        if (out.length === limit) break
+      }
+      if (out.length < limit && i + SEARCH_BATCH_ROWS < recent.length) await new Promise((done) => setImmediate(done))
+    }
+    return out
   }
 
   // Further back, a page at a time: the `n` messages outside threads before `before` (all of them back

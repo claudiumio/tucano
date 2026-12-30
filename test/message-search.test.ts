@@ -1,8 +1,9 @@
 // Searching the messages from ⌘K. Only in the conversations the person reaches and only what they see of
 // them (the history's rule: People.pageFor): someone else's closed channel, another person's DM and what came
 // before someone joined a channel don't show. Ported from the redesign Lucas Cappellanes sent.
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { Db } from '../src/core/db'
+import { Db, SEARCH_BATCH_ROWS, SEARCH_SCAN_ROWS } from '../src/core/db'
 import { People } from '../src/core/people'
 import { SearchGate, searchMessages, snippetOf } from '../src/core/message-search'
 import type { Agent, Message, Person } from '../src/shared/types'
@@ -26,34 +27,34 @@ const say = (db: Db, conversationId: string, text: string, author: Message['auth
 }
 
 describe('searching the messages', () => {
-  it('limits a conversation search before ranking and still checks membership', () => {
+  it('limits a conversation search before ranking and still checks membership', async () => {
     const { db, people, ana, bia } = team()
     for (const id of ['a', 'b']) {
       db.createConversation({ id, kind: 'channel', name: id, members: ['lia'], createdBy: ana.id })
       say(db, id, 'girassol', { kind: 'person', id: ana.id })
     }
     db.setChannelPeople('a', [ana.id])
-    expect(searchMessages(db, people, ana, 'girassol', 1, 'a').map((h) => h.conversationId)).toEqual(['a'])
-    expect(searchMessages(db, people, bia, 'girassol', 1, 'a')).toEqual([])
-    expect(searchMessages(db, people, ana, 'girassol', 1, 'missing')).toEqual([])
+    expect((await searchMessages(db, people, ana, 'girassol', 1, 'a')).map((h) => h.conversationId)).toEqual(['a'])
+    expect(await searchMessages(db, people, bia, 'girassol', 1, 'a')).toEqual([])
+    expect(await searchMessages(db, people, ana, 'girassol', 1, 'missing')).toEqual([])
   })
 
-  it('finds the text, with the words around it, who wrote it and where', () => {
+  it('finds the text, with the words around it, who wrote it and where', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     const m = say(db, 'g', 'O fechamento do dia saiu com o relatório do ETF de bitcoin anexado.', { kind: 'agent', id: 'lia' })
     say(db, 'g', 'nada a ver', { kind: 'person', id: ana.id })
-    const hits = searchMessages(db, people, ana, 'etf de bitcoin')
+    const hits = await searchMessages(db, people, ana, 'etf de bitcoin')
     expect(hits).toHaveLength(1)
     expect(hits[0]).toMatchObject({ conversationId: 'g', messageId: m.id, where: '#geral', author: 'Lia' })
     expect(hits[0]!.snippet).toContain('ETF de bitcoin')
   })
 
-  it('ignores accents and case, like the rest of ⌘K', () => {
+  it('ignores accents and case, like the rest of ⌘K', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     say(db, 'g', 'O último relatório das Ações saiu.', { kind: 'agent', id: 'lia' })
-    for (const q of ['último', 'Último', 'ULTIMO', 'ultimo', 'relatorio', 'RELATÓRIO', 'AÇÕES', 'acoes']) expect(searchMessages(db, people, ana, q).map((h) => h.snippet), q).toEqual(['O último relatório das Ações saiu.'])
+    for (const q of ['último', 'Último', 'ULTIMO', 'ultimo', 'relatorio', 'RELATÓRIO', 'AÇÕES', 'acoes']) expect((await searchMessages(db, people, ana, q)).map((h) => h.snippet), q).toEqual(['O último relatório das Ações saiu.'])
   })
 
   it('centres the snippet on what was found, even searched without accents', () => {
@@ -61,110 +62,172 @@ describe('searching the messages', () => {
     expect(snippetOf(long, 'RELATORIO')).toContain('o relatório final')
   })
 
-  it('shows neither someone else\'s closed channel nor what came before the person joined', () => {
+  it('shows neither someone else\'s closed channel nor what came before the person joined', async () => {
     const { db, people, ana, bia } = team()
     db.createConversation({ id: 'secreto', kind: 'channel', name: 'diretoria', members: ['lia'], createdBy: ana.id })
     db.setChannelPeople('secreto', [ana.id])
     say(db, 'secreto', 'salário do time', { kind: 'person', id: ana.id })
-    expect(searchMessages(db, people, bia, 'salário')).toEqual([])
-    expect(searchMessages(db, people, ana, 'salário')).toHaveLength(1)
+    expect(await searchMessages(db, people, bia, 'salário')).toEqual([])
+    expect(await searchMessages(db, people, ana, 'salário')).toHaveLength(1)
   })
 
-  it('finds nothing under 2 letters and caps the hits', () => {
+  it('finds nothing under 2 letters and caps the hits', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     for (let i = 0; i < 40; i++) say(db, 'g', `relatório ${i}`, { kind: 'agent', id: 'lia' })
-    expect(searchMessages(db, people, ana, 'r')).toEqual([])
-    expect(searchMessages(db, people, ana, 'relatório').length).toBeLessThanOrEqual(20)
+    expect(await searchMessages(db, people, ana, 'r')).toEqual([])
+    expect((await searchMessages(db, people, ana, 'relatório')).length).toBeLessThanOrEqual(20)
   })
 
-  it('reads % and _ as letters, not wildcards', () => {
+  it('reads % and _ as letters, not wildcards', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     say(db, 'g', 'subiu 5% hoje', { kind: 'agent', id: 'lia' })
     say(db, 'g', 'subiu 50 hoje', { kind: 'agent', id: 'lia' })
-    expect(searchMessages(db, people, ana, '5%').map((h) => h.snippet)).toEqual(['subiu 5% hoje'])
+    expect((await searchMessages(db, people, ana, '5%')).map((h) => h.snippet)).toEqual(['subiu 5% hoje'])
   })
 })
 
 describe('searching the messages: what the security review asked for', () => {
-  it('does not name an agent a restricted person does not see', () => {
+  it('does not name an agent a restricted person does not see', async () => {
     const { db, people, ana } = team()
     db.saveAgent(agent('sec'))
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] }) // sec responde ali sem ser membro (um pedido passado a ele)
     const r = people.join(people.createInvite(ana, { role: 'member', access: { mode: 'picked', sectors: [], agents: ['lia'], channels: ['g'] } }).code, 'Carl')
     if (!('person' in r)) throw new Error(r.error)
     say(db, 'g', 'plano secreto do trimestre', { kind: 'agent', id: 'sec' })
-    const hits = searchMessages(db, people, r.person, 'plano secreto')
+    const hits = await searchMessages(db, people, r.person, 'plano secreto')
     for (const h of hits) expect(h.author).not.toBe('sec')
-    expect(searchMessages(db, people, ana, 'plano secreto')[0]?.author).toBe('sec')
+    expect((await searchMessages(db, people, ana, 'plano secreto'))[0]?.author).toBe('sec')
   })
 
-  it('shows a channel by its chosen label', () => {
+  it('shows a channel by its chosen label', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'fechamento-do-dia', members: ['lia'] })
     db.setLabel('g', 'Fechamento do dia')
     say(db, 'g', 'fechou em alta', { kind: 'agent', id: 'lia' })
-    expect(searchMessages(db, people, ana, 'fechou')[0]?.where).toBe('#Fechamento do dia')
+    expect((await searchMessages(db, people, ana, 'fechou'))[0]?.where).toBe('#Fechamento do dia')
   })
 
-  it('does not read the whole history: only the last months', () => {
+  it('does not read the whole history: only the last months', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     say(db, 'g', 'mensagem antiga de 2025', { kind: 'agent', id: 'lia' }, Date.now() - 400 * 86_400_000)
     say(db, 'g', 'mensagem nova', { kind: 'agent', id: 'lia' })
-    expect(searchMessages(db, people, ana, 'mensagem').map((h) => h.snippet)).toEqual(['mensagem nova'])
+    expect((await searchMessages(db, people, ana, 'mensagem')).map((h) => h.snippet)).toEqual(['mensagem nova'])
   })
-  it('signs a routine\'s message with the routine\'s name, not "Tucano"', () => {
+  it('signs a routine\'s message with the routine\'s name, not "Tucano"', async () => {
     const { db, people, ana } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     const m: Message = { id: `m${n++}`, conversationId: 'g', author: { kind: 'routine', id: 'r1' }, text: 'resumo da manhã pronto', at: Date.now() + n++, routine: { name: 'Resumo da manhã', scheduledAt: Date.now(), late: false } }
     db.saveMessage(m)
-    expect(searchMessages(db, people, ana, 'resumo da manhã')[0]?.author).toBe('Resumo da manhã')
+    expect((await searchMessages(db, people, ana, 'resumo da manhã'))[0]?.author).toBe('Resumo da manhã')
   })
 })
 
+// The query and fold searchMessages had before it read the table in batches.
+const previousIds = (raw: DatabaseSync, q: string, conversationIds: string[], limit: number, since = 0, scan = SEARCH_SCAN_ROWS): string[] => {
+  const bare = q.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const like = `%${bare.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+  const rows = raw
+    .prepare(
+      `SELECT m.id AS id FROM (
+         SELECT rowid AS r, at FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
+       ) AS recent CROSS JOIN messages m ON m.rowid = recent.r
+       WHERE tucano_fold(m.text) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
+    )
+    .all(JSON.stringify(conversationIds), since, scan, like, limit) as { id: string }[]
+  return rows.map((r) => r.id)
+}
+
 describe('searching the messages: it does not hold the core up', () => {
-  it('the database reads only the newest messages (a cap on rows), not the whole history', () => {
+  it('the database reads only the newest messages (a cap on rows), not the whole history', async () => {
     const { db } = team()
     db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
     const base = Date.now() - 10_000
     say(db, 'g', 'agulha antiga', { kind: 'agent', id: 'lia' }, base)
     for (let i = 1; i <= 5; i++) say(db, 'g', `palha ${i}`, { kind: 'agent', id: 'lia' }, base + i)
-    expect(db.searchMessages('agulha', ['g'], 10, 0, 5)).toEqual([])
-    expect(db.searchMessages('agulha', ['g'], 10, 0, 6).map((m) => m.text)).toEqual(['agulha antiga'])
-    expect(db.searchMessages('palha', ['g'], 2, 0, 5).map((m) => m.text)).toEqual(['palha 5', 'palha 4'])
+    expect(await db.searchMessages('agulha', ['g'], 10, 0, 5)).toEqual([])
+    expect((await db.searchMessages('agulha', ['g'], 10, 0, 6)).map((m) => m.text)).toEqual(['agulha antiga'])
+    expect((await db.searchMessages('palha', ['g'], 2, 0, 5)).map((m) => m.text)).toEqual(['palha 5', 'palha 4'])
   })
 
-  it('held back by the same person\'s gap, it throws busy (never an empty list)', () => {
+  it('finds the same messages, in the same order, as the previous SQL fold across batches', async () => {
+    const { db, people, ana } = team()
+    db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
+    const base = Date.now() - 500_000
+    const texts = ['Relatório das Ações', 'relatorio simples', '5% de alta', 'subiu 50%', 'a_b e a\\b', 'sem relação', '✅ pronto', 'outra linha']
+    const total = SEARCH_BATCH_ROWS * 2 + 37
+    db.tx(() => {
+      for (let i = 0; i < total; i++) {
+        const m: Message = { id: `extra-${String(total - i).padStart(4, '0')}`, conversationId: 'g', author: { kind: 'agent', id: 'lia' }, text: `${texts[i % texts.length]} #${i}`, at: base + i }
+        db.saveMessage(m)
+      }
+    })
+    const raw = (db as unknown as { db: DatabaseSync }).db
+    raw.function('tucano_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : t) as string | null)
+    const since = base - 1
+    for (const q of ['relatorio', 'RELATÓRIO', 'acoes', 'AÇÕES', '5%', 'a_b', 'a\\b', 'nada']) {
+      const expected = previousIds(raw, q, ['g'], 12, since)
+      expect((await db.searchMessages(q, ['g'], 12, since)).map((m) => m.id), q).toEqual(expected)
+    }
+    const window = Date.now() - 180 * 86_400_000
+    expect((await searchMessages(db, people, ana, 'relatório', 3)).map((h) => h.messageId)).toEqual(previousIds(raw, 'RELATÓRIO', ['g'], 3, window))
+  })
+
+  it('lets other work run while it scans a long history', async () => {
+    const { db, people, ana } = team()
+    db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
+    const base = Date.now() - 500_000
+    db.tx(() => {
+      for (let i = 0; i < SEARCH_BATCH_ROWS * 3; i++) {
+        const m: Message = { id: `batch-${String(SEARCH_BATCH_ROWS * 3 - i).padStart(4, '0')}`, conversationId: 'g', author: { kind: 'agent', id: 'lia' }, text: `mensagem ${i}`, at: base + i }
+        db.saveMessage(m)
+      }
+    })
+    let turns = 0
+    let live = true
+    const spin = (): void => {
+      if (!live) return
+      turns++
+      setImmediate(spin)
+    }
+    setImmediate(spin)
+    const hits = await searchMessages(db, people, ana, 'nao existe')
+    live = false
+    expect(hits).toEqual([])
+    expect(turns).toBeGreaterThan(0)
+  })
+
+  it('held back by the same person\'s gap, it rejects busy (never an empty list)', async () => {
     let t = 1_000
     const gate = new SearchGate(250, () => t)
-    expect(gate.run('ana', () => ['achou'])).toEqual(['achou'])
+    expect(await gate.run('ana', () => ['achou'])).toEqual(['achou'])
     t += 100
-    expect(() => gate.run('ana', () => ['achou'])).toThrow(/^busy$/)
+    await expect(gate.run('ana', () => ['achou'])).rejects.toThrow(/^busy$/)
     t += 200
-    expect(gate.run('ana', () => ['achou'])).toEqual(['achou'])
+    expect(await gate.run('ana', () => ['achou'])).toEqual(['achou'])
   })
 
-  it('one search at a time in the whole core: someone else waits too', () => {
+  it('one search at a time in the whole core: someone else waits too', async () => {
     let t = 1_000
     const gate = new SearchGate(250, () => t)
     // Called from inside another (running): held back for anyone.
-    expect(gate.run('ana', () => { try { gate.run('bia', () => 1); return 'entrou' } catch (e) { return (e as Error).message } })).toBe('busy')
+    expect(await gate.run('ana', async () => { try { await gate.run('bia', () => 1); return 'entrou' } catch (e) { return (e as Error).message } })).toBe('busy')
     // A 400 ms search leaves the core free for another 400 ms before the next one, anyone's.
     t += 1_000
-    gate.run('ana', () => { t += 400 })
+    await gate.run('ana', async () => { await Promise.resolve(); t += 400 })
     t += 100
-    expect(() => gate.run('bia', () => 1)).toThrow('busy')
+    await expect(gate.run('bia', () => 1)).rejects.toThrow('busy')
     t += 301
-    expect(gate.run('bia', () => 1)).toBe(1)
+    expect(await gate.run('bia', () => 1)).toBe(1)
   })
 
-  it('an error inside the search does not leave the gate shut', () => {
+  it('an error inside the search does not leave the gate shut', async () => {
     let t = 1_000
     const gate = new SearchGate(250, () => t)
-    expect(() => gate.run('ana', () => { throw new Error('falhou') })).toThrow('falhou')
+    await expect(gate.run('ana', () => { throw new Error('falhou') })).rejects.toThrow('falhou')
     t += 10
-    expect(gate.run('bia', () => 2)).toBe(2)
+    expect(await gate.run('bia', () => 2)).toBe(2)
   })
 })
