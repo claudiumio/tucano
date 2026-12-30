@@ -20,22 +20,26 @@ const WINDOW_DAYS = 180
 export async function searchMessages(db: Db, people: People, person: Person, q: string, max = SHOW, conversationId?: string): Promise<MessageHit[]> {
   const query = q.trim().slice(0, MAX_QUERY)
   if (query.length < MIN) return []
-  const convs = db.conversations(person.id).filter((c) => (conversationId === undefined || conversationId === c.id) && people.canSeeConversation(person, c))
-  const byId = new Map(convs.map((c) => [c.id, c]))
-  const found = await db.searchMessages(query, convs.map((c) => c.id), SCAN, Date.now() - WINDOW_DAYS * 86_400_000)
+  const reachable = (p: Person) =>
+    db.conversations(p.id).filter((c) => (conversationId === undefined || conversationId === c.id) && people.canSeeConversation(p, c))
+  const found = await db.searchMessages(query, reachable(person).map((c) => c.id), SCAN, Date.now() - WINDOW_DAYS * 86_400_000)
+  // The core kept answering while the search read batches: someone may have lost this conversation since.
+  const now = db.person(person.id)
+  if (!now) return []
+  const byId = new Map(reachable(now).map((c) => [c.id, c]))
   // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
   const groups = new Map<string, typeof found>()
-  for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
-  const visible = [...groups.values()].flatMap((list) => people.pageFor(person, list).filter((m) => !m.id.startsWith('heritage:')))
+  for (const m of found) if (byId.has(m.conversationId)) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
+  const visible = [...groups.values()].flatMap((list) => people.pageFor(now, list).filter((m) => !m.id.startsWith('heritage:')))
   return visible
     .sort((a, b) => b.at - a.at)
     .slice(0, max)
     .map((m) => {
       const c = byId.get(m.conversationId)
       // The name as this person sees it: a conversation between two people by the other one's name, a channel by its label.
-      const shown = c ? pairLabelFor(db, person.id, c) : undefined
-      const where = !shown ? '' : shown.pair ? (shown.label ?? '') : shown.kind === 'channel' ? `#${shown.label || shown.name}` : (db.agent(shown.members[0] ?? '')?.name ?? '')
-      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author: authorName(db, people, person, m), where, snippet: snippetOf(m.text, query) }
+      const label = c ? pairLabelFor(db, now.id, c) : undefined
+      const where = !label ? '' : label.pair ? (label.label ?? '') : label.kind === 'channel' ? `#${label.label || label.name}` : (db.agent(label.members[0] ?? '')?.name ?? '')
+      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author: authorName(db, people, now, m), where, snippet: snippetOf(m.text, query) }
     })
 }
 

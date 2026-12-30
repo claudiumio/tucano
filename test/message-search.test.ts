@@ -1,6 +1,9 @@
 // Searching the messages from ⌘K. Only in the conversations the person reaches and only what they see of
 // them (the history's rule: People.pageFor): someone else's closed channel, another person's DM and what came
 // before someone joined a channel don't show. Ported from the redesign Lucas Cappellanes sent.
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { Db, SEARCH_BATCH_ROWS, SEARCH_SCAN_ROWS } from '../src/core/db'
@@ -139,6 +142,83 @@ const previousIds = (raw: DatabaseSync, q: string, conversationIds: string[], li
     .all(JSON.stringify(conversationIds), since, scan, like, limit) as { id: string }[]
   return rows.map((r) => r.id)
 }
+
+describe('searching the messages: while the core keeps running', () => {
+  it('does not follow a saved rowid to another message after a delete and insert', async () => {
+    const { db, ana } = team()
+    db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
+    db.createConversation({ id: 'other', kind: 'channel', name: 'outro', members: ['lia'], createdBy: ana.id })
+    const base = Date.now() - 10_000
+    db.tx(() => {
+      for (let i = 0; i < SEARCH_BATCH_ROWS; i++) db.saveMessage({ id: `pad-${i}`, conversationId: 'g', author: { kind: 'agent', id: 'lia' }, text: `palha ${i}`, at: base + i })
+      db.saveMessage({ id: 'target', conversationId: 'g', author: { kind: 'agent', id: 'lia' }, text: 'segredo antigo', at: base - 1_000 })
+    })
+    const raw = (db as unknown as { db: DatabaseSync }).db
+    const targetRow = raw.prepare("SELECT rowid AS r FROM messages WHERE id = 'target'").get() as { r: number }
+    const pending = db.searchMessages('segredo', ['g'], 10, 0, SEARCH_BATCH_ROWS * 2)
+    db.deleteMessages(['target'])
+    db.saveMessage({ id: 'other-secret', conversationId: 'other', author: { kind: 'agent', id: 'lia' }, text: 'segredo no outro', at: base + SEARCH_BATCH_ROWS + 1 })
+    expect((raw.prepare("SELECT rowid AS r FROM messages WHERE id = 'other-secret'").get() as { r: number }).r).toBe(targetRow.r)
+    expect(await pending).toEqual([])
+    expect((await db.searchMessages('segredo', ['other'], 10, 0)).map((m) => m.id)).toEqual(['other-secret'])
+  })
+
+  it('does not show a message after the person loses the channel during the search', async () => {
+    const { db, people, ana, bia } = team()
+    db.createConversation({ id: 'private', kind: 'channel', name: 'private', members: ['lia'], createdBy: ana.id })
+    db.setChannelPeople('private', [ana.id, bia.id])
+    const base = Date.now() - 10_000
+    db.tx(() => {
+      for (let i = 0; i < SEARCH_BATCH_ROWS; i++) db.saveMessage({ id: `pad-${i}`, conversationId: 'private', author: { kind: 'agent', id: 'lia' }, text: `nada ${i}`, at: base + i })
+      db.saveMessage({ id: 'alvo', conversationId: 'private', author: { kind: 'agent', id: 'lia' }, text: 'alvo privado', at: base - 1_000 })
+    })
+    const pending = searchMessages(db, people, bia, 'alvo', 10, 'private')
+    db.setChannelPeople('private', [ana.id])
+    expect(await pending).toEqual([])
+    expect((await searchMessages(db, people, ana, 'alvo', 10, 'private')).map((h) => h.messageId)).toEqual(['alvo'])
+  })
+})
+
+describe('searching the messages: folded text is kept with the message', () => {
+  it('keeps the fold on save, edit and version swap, and reads older rows without it', async () => {
+    const { db, people, ana } = team()
+    db.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: ['lia'] })
+    const m = say(db, 'g', 'Último relatório', { kind: 'person', id: ana.id })
+    const raw = (db as unknown as { db: DatabaseSync }).db
+    const foldOf = (id: string): string | null => (raw.prepare('SELECT text_fold FROM messages WHERE id = ?').get(id) as { text_fold: string | null }).text_fold
+    expect(foldOf(m.id)).toBe('ultimo relatorio')
+    db.editMessage(m.id, 'Ações novas', Date.now())
+    expect(foldOf(m.id)).toBe('acoes novas')
+    db.swapVersion(m.id, [], [], { text: 'Outra versão' }, Date.now())
+    expect(foldOf(m.id)).toBe('outra versao')
+    db.swapVersion(m.id, [], [], { n: 1 }, Date.now())
+    expect(foldOf(m.id)).toBe('acoes novas')
+    expect((await db.searchMessages('acoes', ['g'], 10, 0)).map((x) => x.id)).toEqual([m.id])
+    raw.prepare("INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ('raw', 'g', 'agent', 'lia', 'Relatório cru', ?)").run(Date.now())
+    expect(foldOf('raw')).toBeNull()
+    expect((await db.searchMessages('relatorio', ['g'], 10, 0)).map((x) => x.id)).toEqual(['raw'])
+  })
+
+  it('fills the fold of messages from a database that did not have the column', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tucano-search-fold-'))
+    const file = join(dir, 'tucano.db')
+    try {
+      const first = new Db(file)
+      first.createConversation({ id: 'g', kind: 'channel', name: 'geral', members: [] })
+      first.saveMessage({ id: 'old', conversationId: 'g', author: { kind: 'person', id: first.ownerId() }, text: 'Último relatório', at: Date.now() })
+      first.close()
+      const raw = new DatabaseSync(file)
+      raw.exec('ALTER TABLE messages DROP COLUMN text_fold')
+      raw.close()
+      const upgraded = new Db(file)
+      expect((upgraded as unknown as { db: DatabaseSync }).db.prepare("SELECT text_fold FROM messages WHERE id = 'old'").get()).toEqual({ text_fold: 'ultimo relatorio' })
+      expect((await upgraded.searchMessages('ultimo', ['g'], 10, 0)).map((x) => x.id)).toEqual(['old'])
+      upgraded.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('searching the messages: it does not hold the core up', () => {
   it('the database reads only the newest messages (a cap on rows), not the whole history', async () => {

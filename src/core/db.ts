@@ -1020,6 +1020,8 @@ const COLUMNS: [string, string, string][] = [
   ['connector_tools', 'remote_high_risk', 'INTEGER NOT NULL DEFAULT 0'],
   // A request's title in a few words, made by a cheap model when work on it starts (src/core/titles.ts).
   ['messages', 'title', 'TEXT'],
+  // The message's text without accents or case, for the ⌘K search (src/shared/fold-text.ts).
+  ['messages', 'text_fold', 'TEXT'],
   // A person's message sent by a harness over MCP (src/core/mcp.ts): the key's name, for the agent to read; the screens don't show it.
   ['messages', 'via', 'TEXT'],
   // The note a job left where it stopped on its brakes (src/core/jobs.ts): the job it carries Continuar for.
@@ -1462,6 +1464,7 @@ export class Db {
     // the file opened before this pass, and a missing index costs a scan, not a failure.
     const shape = freshSchema()
     const columnsOf = (table: string): string[] => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name)
+    const hadFold = columnsOf('messages').includes('text_fold')
     const make = (what: string, sql: string): void => {
       try {
         this.db.exec(sql)
@@ -1482,6 +1485,8 @@ export class Db {
     for (const [name, sql] of shape.indexes) {
       if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(name)) make(`index ${name}`, sql)
     }
+    // Folded text for messages written before the column: search reads it without folding them on every query.
+    if (!hadFold && this.db.prepare('SELECT 1 FROM messages LIMIT 1').get()) this.db.prepare('UPDATE messages SET text_fold = tucano_fold(text)').run()
     // A monthly limit too large to read back as a number (written before limits were checked, by
     // someone meaning "no limit") makes every read of the agents fail, and the workspace doesn't
     // open. It becomes what was meant: 0, no limit.
@@ -2438,30 +2443,31 @@ export class Db {
 
   // Messages whose text has `q`, without accents or case (%, _ and \ are plain letters), newest first, in these
   // conversations only and since `since`. Only the `scan` newest of them are read: the index on conversation
-  // and time picks them without touching the text, and the fold runs on those alone, a batch at a time, so the
-  // core keeps answering other requests meanwhile. Who may see each one is checked after
-  // (core/message-search.ts).
+  // and time picks them without touching the text, and the stored fold is matched a batch at a time, so the
+  // core keeps answering other requests meanwhile. Rows without a stored fold (written before the column) are
+  // folded as they are read. Who may see each one is checked after (core/message-search.ts).
   async searchMessages(q: string, conversationIds: string[], limit: number, since = 0, scan = SEARCH_SCAN_ROWS): Promise<Message[]> {
     if (!q || !conversationIds.length || limit <= 0) return []
     const like = `%${foldText(q).replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-    // One JSON value: the recent rowids cross into JavaScript in one row instead of thousands before any fold.
+    // One JSON value: the recent ids cross into JavaScript in one row instead of thousands before any fold.
+    // Ids, not rowids: one deleted during a yield lets SQLite reuse its rowid for another message.
     const packed = this.db
       .prepare(
-        `SELECT json_group_array(r) AS rows FROM (
-           SELECT rowid AS r FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
+        `SELECT json_group_array(id) AS ids FROM (
+           SELECT id FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
          )`
       )
       .get(JSON.stringify(conversationIds), since, scan) as Row
-    const recent = JSON.parse(str(packed['rows'])) as number[]
+    const recent = JSON.parse(str(packed['ids'])) as string[]
     const out: Message[] = []
     for (let i = 0; i < recent.length && out.length < limit; i += SEARCH_BATCH_ROWS) {
       const batch = recent.slice(i, i + SEARCH_BATCH_ROWS)
       const rows = this.db
-        .prepare("SELECT rowid AS r, * FROM messages WHERE rowid IN (SELECT value FROM json_each(?)) AND tucano_fold(text) LIKE ? ESCAPE '\\'")
-        .all(JSON.stringify(batch), like) as Row[]
-      const byRow = new Map(rows.map((r) => [Number(r['r']), r]))
-      for (const r of batch) {
-        const row = byRow.get(r)
+        .prepare("SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND conversation_id IN (SELECT value FROM json_each(?)) AND COALESCE(text_fold, tucano_fold(text)) LIKE ? ESCAPE '\\'")
+        .all(JSON.stringify(batch), JSON.stringify(conversationIds), like) as Row[]
+      const byId = new Map(rows.map((r) => [str(r['id']), r]))
+      for (const id of batch) {
+        const row = byId.get(id)
         if (!row) continue
         out.push(this.toMessage(row))
         if (out.length === limit) break
@@ -2552,7 +2558,7 @@ export class Db {
 
   // What a person's message says now, and when they changed it. Its short title was made from the old words.
   editMessage(id: string, text: string, at: number): void {
-    this.db.prepare('UPDATE messages SET text = ?, edited_at = ?, title = NULL WHERE id = ?').run(text, at, id)
+    this.db.prepare('UPDATE messages SET text = ?, text_fold = ?, edited_at = ?, title = NULL WHERE id = ?').run(text, foldText(text), at, id)
   }
 
   // Everything the versions of a message that aren't shown hold after it, those of its own answers' too.
@@ -2600,8 +2606,8 @@ export class Db {
       const other = kept ? (JSON.parse(str(kept['body'])) as VersionBody) : undefined
       const own: Row = other?.own ?? { ...Object.fromEntries(OWN_TO_VERSION.map((c) => [c, null])), text: 'text' in to ? to.text : '' }
       this.db
-        .prepare(`UPDATE messages SET ${OWN_TO_VERSION.map((c) => `${c} = ?`).join(', ')}, edited_at = ?, version = ?, versions = ? WHERE id = ?`)
-        .run(...OWN_TO_VERSION.map((c) => (own[c] ?? null) as SQLInputValue), at, 'n' in to ? to.n : of + 1, 'n' in to ? of : of + 1, id)
+        .prepare(`UPDATE messages SET ${OWN_TO_VERSION.map((c) => `${c} = ?`).join(', ')}, text_fold = ?, edited_at = ?, version = ?, versions = ? WHERE id = ?`)
+        .run(...OWN_TO_VERSION.map((c) => (own[c] ?? null) as SQLInputValue), typeof own['text'] === 'string' ? foldText(own['text']) : null, at, 'n' in to ? to.n : of + 1, 'n' in to ? of : of + 1, id)
       if (other && 'n' in to) {
         for (const m of other.messages) this.deletedMessages.delete(str(m['id']))
         this.putRows('messages', other.messages)
@@ -2637,8 +2643,9 @@ export class Db {
     if (!rows.length) return
     const has = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((c) => str(c['name'])))
     for (const r of rows) {
-      const cols = Object.keys(r).filter((c) => has.has(c))
-      this.db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => (r[c] ?? null) as SQLInputValue))
+      const row = table === 'messages' && typeof r['text'] === 'string' && typeof r['text_fold'] !== 'string' ? { ...r, text_fold: foldText(r['text']) } : r
+      const cols = Object.keys(row).filter((c) => has.has(c))
+      this.db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => (row[c] ?? null) as SQLInputValue))
     }
   }
 
@@ -2654,10 +2661,12 @@ export class Db {
 
   saveMessage(m: Message): void {
     if (this.messageDeleted(m)) return
+    const existing = this.db.prepare('SELECT text, text_fold FROM messages WHERE id = ?').get(m.id) as Row | undefined
+    const textFold = existing && str(existing['text']) === m.text && typeof existing['text_fold'] === 'string' ? existing['text_fold'] : foldText(m.text)
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, via, stop_job, send_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, stop_job = excluded.stop_job, send_mode = excluded.send_mode`
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, text_fold, at, run, routine, thread_id, via, stop_job, send_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET text = excluded.text, text_fold = excluded.text_fold, run = excluded.run, stop_job = excluded.stop_job, send_mode = excluded.send_mode`
       )
       .run(
         m.id,
@@ -2665,6 +2674,7 @@ export class Db {
         m.author.kind,
         'id' in m.author ? m.author.id : null,
         m.text,
+        textFold,
         m.at,
         m.run ? JSON.stringify(m.run) : null,
         m.routine ? JSON.stringify(m.routine) : null,
