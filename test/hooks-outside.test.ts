@@ -287,6 +287,16 @@ describe('a routine’s address from outside', () => {
     expect(outside(r.id)?.service).toBe('github')
   })
 
+  it('tells the agent a long call from outside was cut, and by how much', async () => {
+    const r = create()
+    const o = await open(r)
+    const raw = `{"payload":"${'x'.repeat(7_000)}CUT-TAIL"}`
+    expect((await hooks.receive(o.id, 'server', { headers: { ...auth, 'x-github-delivery': 'd-long' }, body: body(raw) })).status).toBe(202)
+    await settle()
+    expect(turns[0]!.prompt).toContain(`[… evento cortado: mostrando os primeiros 6000 de ${raw.length} caracteres]`)
+    expect(turns[0]!.prompt).not.toContain('CUT-TAIL')
+  })
+
   it('the same delivery within 24 h fires once', async () => {
     const r = create()
     const o = await open(r)
