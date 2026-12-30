@@ -10,7 +10,7 @@ let kept: Map<string, string>
 beforeEach(async () => {
   vi.resetModules()
   kept = new Map()
-  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) })
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k), get length() { return kept.size }, key: (i: number) => [...kept.keys()][i] ?? null })
   let listener: ((event: unknown) => void) | undefined
   const conv = (id: string): Conversation => ({ id, kind: 'channel', name: id, members: [], threads: true }) as Conversation
   const msg = (id: string, conversationId: string, at: number): Message => ({ id, conversationId, author: { kind: 'person', id: 'p1' }, text: id, at })
@@ -46,7 +46,7 @@ describe('drafts follow their conversation and thread', () => {
     drafts.writeDraft('root', 'na thread do canal')
     drafts.writeDraft('c2', 'no outro')
     drafts.writeDraft('x1', 'na thread do outro')
-    expect([...kept.keys()].filter((k) => k.startsWith('tucano-drafts:'))).toEqual(['tucano-drafts:["casa","ana"]'])
+    expect([...kept.keys()].filter((k) => k.startsWith('tucano-drafts:'))).toEqual(['tucano-drafts:["casa","ana"]:c1', 'tucano-drafts:["casa","ana"]:root', 'tucano-drafts:["casa","ana"]:c2', 'tucano-drafts:["casa","ana"]:x1'])
 
     emit({ type: 'conversation_removed', id: 'c1' })
     expect(drafts.readDraft('c1')).toBe('')

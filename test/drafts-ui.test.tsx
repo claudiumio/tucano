@@ -7,7 +7,7 @@ import type { State } from '../src/renderer/src/store'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 const kept = new Map<string, string>()
-const localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }
+const localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k), get length() { return kept.size }, key: (i: number) => [...kept.keys()][i] ?? null }
 Object.assign(globalThis, { window, document, localStorage, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false }), ResizeObserver: class { observe(): void {} unobserve(): void {} disconnect(): void {} } })
 Object.assign(window, { tucano: {}, localStorage })
 Object.assign(document, { oninput: null })
@@ -118,7 +118,7 @@ describe('the message field keeps its draft', () => {
     expect(readDraft(c1)).toBe('oi, tudo?')
     await type('   ')
     expect(readDraft(c1)).toBe('')
-    expect(kept.get('tucano-drafts:["casa","ana"]')).toBeUndefined()
+    expect(kept.get('tucano-drafts:["casa","ana"]:' + c1)).toBeUndefined()
   })
 
   it('clears the kept text after a successful send, and keeps it when the send fails', async () => {
