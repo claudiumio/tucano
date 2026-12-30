@@ -1810,6 +1810,9 @@ export interface SkillAssignment {
 // and the Tuca's card both ask this, so they refuse the same cases; archiving the skill is the way out.
 export const lastFollower = (k: { agents: string[] }, agentId: string, everyone: string[]): boolean =>
   (k.agents.length === 0 || k.agents.includes(agentId)) && skillAgentsFor(k, agentId, false, everyone).length === 0
+// Every agent a skill for all reaches: the Tuca too, archived ones not. The Tuca follows skills, so taking
+// one agent off a skill for all leaves the others (him among them), not an empty list meaning everyone.
+export const skillEveryone = <T extends Pick<Agent, 'id' | 'archived'>>(agents: T[]): string[] => agents.filter((a) => !a.archived).map((a) => a.id)
 export const lastFollowerError = (agent: string, skill: string): string =>
   L('shared.types.onlyAgentFollowsTheSkill', { agent, skill })
 
