@@ -795,10 +795,11 @@ export class Memories {
 
   private archiveReplaced(m: Memory): void {
     if (!m.replaces) return
-    const old = this.deps.db.memory(m.replaces)
-    if (old?.state === 'active') this.save({ ...old, state: 'archived' })
     const domain = (x: Memory): string | undefined => x.privateTo ?? scopePerson(x.scope)
     const mine = domain(m)
+    const visible = (x: Memory): boolean => domain(x) === mine || domain(x) === undefined
+    const old = this.deps.db.memory(m.replaces)
+    if (old?.state === 'active' && visible(old)) this.save({ ...old, state: 'archived' })
     const replaced = new Set([m.replaces])
     const all = this.deps.db.memories()
     for (let added = true; added; ) {
@@ -810,7 +811,7 @@ export class Memories {
         }
       }
     }
-    for (const x of all) if (x.id !== m.replaces && replaced.has(x.id) && x.state === 'active' && domain(x) === mine) this.save({ ...x, state: 'archived' })
+    for (const x of all) if (x.id !== m.replaces && replaced.has(x.id) && x.state === 'active' && visible(x)) this.save({ ...x, state: 'archived' })
   }
 
   private save(m: Memory): void {

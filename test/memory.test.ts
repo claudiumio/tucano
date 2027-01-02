@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent } from '../src/shared/rpc'
-import { personScope, type Agent, type Author, type EngineId, type Message, type Settings } from '../src/shared/types'
+import { personScope, type Agent, type Author, type EngineId, type Memory, type Message, type Settings } from '../src/shared/types'
 import { Db } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine, EngineEvent, Turn } from '../src/core/engines/types'
@@ -442,6 +442,19 @@ describe('a suggestion over a memory that changed', () => {
     memory.decide(pending, true, true)
     expect(db.memory(old)?.state).toBe('forgotten')
     expect(active()).toEqual(['Delivery is at 10am'])
+  })
+
+  it('an explicit private replace retires a shared current value but not another person\'s private one', () => {
+    const me = db.ownerId()
+    const note = (id: string, text: string, state: Memory['state'], extra: Partial<Memory> = {}): Memory => ({ id, scope: 'a1', text, state, origin: 'agent', messageIds: [], createdAt: 1, confirmedAt: 1, ...extra })
+    db.saveMemory(note('s', 'shared', 'archived'))
+    db.saveMemory(note('z', 'shared newer', 'active', { replaces: 's', createdAt: 3 }))
+    db.saveMemory(note('theirs', 'their private', 'active', { replaces: 's', privateTo: 'someone-else', createdAt: 2 }))
+    db.saveMemory(note('p', 'my private', 'pending', { replaces: 's', replacesRev: 'old', privateTo: me, createdAt: 4 }))
+    memory.decide('p', true, true)
+    expect(db.memory('z')?.state).toBe('archived')
+    expect(db.memory('theirs')?.state).toBe('active')
+    expect(db.memory('p')?.state).toBe('active')
   })
 
   it('accepting over an unchanged original still works and leaves unrelated memories alone', () => {
