@@ -112,8 +112,8 @@ describe('memories kept in a reply', () => {
 
   it('a stale suggestion shows the current value and applies only on a new decision', async () => {
     memories = [
-      memory('m1', 'Delivery is at 12pm'),
-      { ...memory('m2', 'Delivery is at 10am', 'pending'), replaces: 'm1', replacesText: 'Delivery is at 9am' }
+      { ...memory('m1', 'Delivery is at 12pm'), rev: 'r12' },
+      { ...memory('m2', 'Delivery is at 10am', 'pending'), replaces: 'm1', replacesRev: 'r9' }
     ]
     await show(<MemoryNotes ids={['m2']} />)
     expect(text()).toContain('A memória original mudou ou não está mais ativa.')

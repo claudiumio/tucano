@@ -19232,6 +19232,10 @@
         }
       }
     },
+    "A memória original mudou ou não está mais ativa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The original memory changed or is no longer active."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A memória original mudou ou não está mais ativa."}}}},
+    "Atual: %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Current: %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Atual: %@"}}}},
+    "Manter a atual": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Keep current"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Manter a atual"}}}},
+    "Usar esta sugestão": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use this suggestion"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Usar esta sugestão"}}}},
     "•": {
       "localizations": {
         "pt-BR": {

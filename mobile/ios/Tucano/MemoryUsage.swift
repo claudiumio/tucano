@@ -19,14 +19,22 @@ struct MemoryScreen: View {
             if !pending.isEmpty {
                 Section("Querem guardar") {
                     ForEach(pending) { m in
+                        let stale = staleSuggestion(m)
+                        let current = currentValue(m)
                         VStack(alignment: .leading, spacing: 10) {
                             line(m)
+                            if stale {
+                                Text("A memória original mudou ou não está mais ativa.").font(.caption).foregroundStyle(Theme.text3)
+                                if let current { Text("Atual: \(current.text)").font(.caption).foregroundStyle(Theme.text2) }
+                            }
                             if mayChange(m) { HStack(spacing: 10) {
-                                Button { Task { await store.perform("decideMemory", ["id": .string(m.id), "accept": .bool(false)], failed: String(localized: "Não consegui recusar.")) } } label: { Text("Não guardar").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                                Button { Task { await store.perform("decideMemory", ["id": .string(m.id), "accept": .bool(false)], failed: String(localized: "Não consegui recusar.")) } } label: { Text(stale && current != nil ? "Manter a atual" : "Não guardar").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                                 Button {
                                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                                    Task { await store.perform("decideMemory", ["id": .string(m.id), "accept": .bool(true)], failed: String(localized: "Não consegui guardar.")) }
-                                } label: { Text("Guardar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                                    var params: [String: JSON] = ["id": .string(m.id), "accept": .bool(true)]
+                                    if stale { params["replace"] = .bool(true) }
+                                    Task { await store.perform("decideMemory", params, failed: String(localized: "Não consegui guardar.")) }
+                                } label: { Text(stale ? "Usar esta sugestão" : "Guardar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
                             }
                             .controlSize(.regular) }
                         }
@@ -72,6 +80,29 @@ struct MemoryScreen: View {
 
     /// One's own memories are theirs alone; an agent's notes are the admins' (src/core/policy-people.ts).
     private func mayChange(_ m: Memory) -> Bool { m.person != nil || m.privateTo != nil || store.isAdmin }
+
+    private func staleSuggestion(_ m: Memory) -> Bool {
+        guard m.state == "pending", let id = m.replaces else { return false }
+        guard let old = store.memories.first(where: { $0.id == id }) else { return true }
+        if old.state != "active" { return true }
+        if let rev = m.replacesRev { return old.rev != rev }
+        return old.confirmedAt > m.createdAt
+    }
+
+    private func currentValue(_ m: Memory) -> Memory? {
+        guard var id = m.replaces else { return nil }
+        var seen = Set<String>()
+        while !seen.contains(id) {
+            seen.insert(id)
+            guard let x = store.memories.first(where: { $0.id == id }) else { return nil }
+            if x.state == "active" { return x }
+            let kids = store.memories.filter { $0.replaces == id }.sorted { $0.createdAt > $1.createdAt }
+            if let active = kids.first(where: { $0.state == "active" }) { return active }
+            guard let next = kids.first else { return nil }
+            id = next.id
+        }
+        return nil
+    }
 
     private func line(_ m: Memory) -> some View {
         VStack(alignment: .leading, spacing: 4) {

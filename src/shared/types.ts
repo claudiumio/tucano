@@ -1420,8 +1420,9 @@ export interface Memory {
   agentId?: string // the agent that saved it, when origin is 'agent'
   conversationId?: string
   messageIds: string[] // evidence
+  rev?: string // revision token of text, set by the core
   replaces?: string // the memory this one supersedes; it becomes archived when this one is active
-  replacesText?: string // the superseded memory's text when this suggestion was made
+  replacesRev?: string // the superseded memory's rev when this suggestion was made
   reason?: string // why it was forgotten
   privateTo?: string // an agent's note made in a DM: that DM's person's alone
   createdAt: number

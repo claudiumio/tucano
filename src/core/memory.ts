@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
-import type { Db } from './db'
+import { memoryRevision, type Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
 
@@ -687,13 +687,14 @@ export class Memories {
       id: this.newId(),
       scope: p.scope,
       text: p.text,
+      rev: memoryRevision(p.text),
       state: p.active ? 'active' : 'pending',
       origin: p.origin,
       agentId: p.agentId,
       conversationId: p.conversationId,
       messageIds: p.messageIds,
       replaces: p.replaces,
-      replacesText: p.replaces ? this.deps.db.memory(p.replaces)?.text : undefined,
+      replacesRev: p.replaces ? this.deps.db.memory(p.replaces)?.rev : undefined,
       ...(p.privateTo ? { privateTo: p.privateTo } : {}),
       createdAt: now,
       confirmedAt: now
@@ -749,7 +750,7 @@ export class Memories {
   edit(id: string, text: string): void {
     const m = this.deps.db.memory(id)
     const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
-    if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, confirmedAt: Date.now() })
+    if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, rev: memoryRevision(clean), confirmedAt: Date.now() })
   }
 
   confirm(id: string): void {
@@ -766,7 +767,9 @@ export class Memories {
       if (now?.state !== 'pending') return
       if (now.replaces && !replace) {
         const old = this.deps.db.memory(now.replaces)
-        if (!old || old.state !== 'active' || (now.replacesText !== undefined && old.text !== now.replacesText)) return
+        if (!old || old.state !== 'active') return
+        const changed = now.replacesRev !== undefined ? old.rev !== now.replacesRev : old.confirmedAt > now.createdAt
+        if (changed) return
       }
       const memory: Memory = { ...now, state: 'active', confirmedAt: Date.now() }
       this.save(memory)
@@ -792,6 +795,10 @@ export class Memories {
 
   private archiveReplaced(m: Memory): void {
     if (!m.replaces) return
+    const old = this.deps.db.memory(m.replaces)
+    if (old?.state === 'active') this.save({ ...old, state: 'archived' })
+    const domain = (x: Memory): string | undefined => x.privateTo ?? scopePerson(x.scope)
+    const mine = domain(m)
     const replaced = new Set([m.replaces])
     const all = this.deps.db.memories()
     for (let added = true; added; ) {
@@ -803,7 +810,7 @@ export class Memories {
         }
       }
     }
-    for (const x of all) if (replaced.has(x.id) && x.state === 'active') this.save({ ...x, state: 'archived' })
+    for (const x of all) if (x.id !== m.replaces && replaced.has(x.id) && x.state === 'active' && domain(x) === mine) this.save({ ...x, state: 'archived' })
   }
 
   private save(m: Memory): void {

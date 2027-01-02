@@ -14,7 +14,8 @@ Object.assign(document, { oninput: null })
 const you = 'p1'
 const me = { name: 'Apo', initials: 'A' }
 const note = (id: string, text: string, state: Memory['state'] = 'active'): Memory => ({ id, scope: 'person:p1', text, state, origin: 'me', messageIds: [], createdAt: 1, confirmedAt: 1 })
-const memories = [note('m1', 'Delivery is at 12pm'), { ...note('m2', 'Delivery is at 10am', 'pending'), replaces: 'm1', replacesText: 'Delivery is at 9am' }]
+const base: Memory[] = [{ ...note('m1', 'Delivery is at 12pm'), rev: 'r12' }, { ...note('m2', 'Delivery is at 10am', 'pending'), replaces: 'm1', replacesRev: 'r9' }]
+let memories: Memory[] = base
 
 vi.mock('../src/renderer/src/store', async (original) => {
   const real = await original<typeof import('../src/renderer/src/store')>()
@@ -38,6 +39,7 @@ let root: ReturnType<typeof createRoot>
 
 beforeEach(() => {
   setLang('pt')
+  memories = base
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -65,4 +67,16 @@ it('shows the current value and needs a new decision to use the suggestion', asy
   expect(decideMemory).toHaveBeenCalledWith('m2', true, true)
   await click(button('Manter a atual'))
   expect(decideMemory).toHaveBeenCalledWith('m2', false)
+})
+
+it('shows the current value at the end of a longer replacement chain', async () => {
+  memories = [
+    note('a', 'Delivery is at 9am', 'archived'),
+    { ...note('b', 'Delivery is at 10am', 'archived'), replaces: 'a' },
+    { ...note('d', 'Delivery is at 11am'), replaces: 'b' },
+    { ...note('p', 'Delivery is at 12pm', 'pending'), replaces: 'a', replacesRev: 'r9' }
+  ]
+  await act(async () => root.render(<MemoryPage />))
+  await click(button('Revisar'))
+  expect(document.body.textContent).toContain('Atual: Delivery is at 11am')
 })

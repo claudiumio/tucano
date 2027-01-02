@@ -1128,6 +1128,7 @@ export type MemoryInit = Init<Memory, 'id', 'person' | 'agentScope'>
 export class Memory {
   readonly id: string
   readonly text: string
+  readonly rev: string | null
   readonly state: string
   readonly origin: string
   readonly agentId: string | null
@@ -1137,10 +1138,13 @@ export class Memory {
   readonly confirmedAt: number
   /** An agent's note made in a DM: that DM's person's alone. */
   readonly privateTo: string | null
+  readonly replaces: string | null
+  readonly replacesRev: string | null
 
   constructor(f: MemoryInit) {
     this.id = f.id
     this.text = f.text ?? ''
+    this.rev = f.rev ?? null
     this.state = f.state ?? 'active'
     this.origin = f.origin ?? 'me'
     this.agentId = f.agentId ?? null
@@ -1148,6 +1152,8 @@ export class Memory {
     this.scope = f.scope ?? 'me'
     this.confirmedAt = f.confirmedAt ?? 0
     this.privateTo = f.privateTo ?? null
+    this.replaces = f.replaces ?? null
+    this.replacesRev = f.replacesRev ?? null
   }
 
   /** Whose own memory it is (a person's id), or null when it's an agent's. "me": an older server's one person. */
@@ -1174,6 +1180,7 @@ export class Memory {
     return new Memory({
       id: c.need('id', Decodable.string),
       text: c.str('text', ''),
+      rev: c.str('rev'),
       state: c.str('state', 'active'),
       origin: c.str('origin', 'me'),
       agentId: c.str('agentId'),
@@ -1181,6 +1188,8 @@ export class Memory {
       scope: c.str('scope', 'me'),
       confirmedAt: c.dbl('confirmedAt', 0),
       privateTo: c.str('privateTo'),
+      replaces: c.str('replaces'),
+      replacesRev: c.str('replacesRev'),
     })
   }
 

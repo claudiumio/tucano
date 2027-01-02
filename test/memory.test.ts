@@ -374,6 +374,24 @@ describe('a suggestion over a memory that changed', () => {
     memory.add(personScope(db.ownerId()), 'Delivery is at 9am')
   })
 
+  it('stores a revision token, not the original text, in a suggestion', () => {
+    const pending = suggest(original(), 'Delivery is at 10am')
+    const stored = db.memory(pending)!
+    expect(stored.replacesRev).toBeTruthy()
+    expect(stored.replacesRev).not.toBe('Delivery is at 9am')
+    expect(JSON.stringify(stored)).not.toContain('Delivery is at 9am')
+  })
+
+  it('treats an older suggestion without a revision token as stale after an edit', () => {
+    const old = original()
+    const at = Date.now()
+    db.saveMemory({ id: 'legacy', scope: personScope(db.ownerId()), text: 'Delivery is at 10am', state: 'pending', origin: 'agent', messageIds: [], replaces: old, createdAt: at - 1000, confirmedAt: at - 1000 })
+    memory.edit(old, 'Delivery is at 12pm')
+    memory.decide('legacy', true)
+    expect(active()).toEqual(['Delivery is at 12pm'])
+    expect(db.memory('legacy')?.state).toBe('pending')
+  })
+
   it('accepting after a manual edit leaves the edit active until a new decision', () => {
     const pending = suggest(original(), 'Delivery is at 10am')
     memory.edit(original(), 'Delivery is at 12pm')

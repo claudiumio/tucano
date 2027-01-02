@@ -1097,13 +1097,23 @@ export const pendingMemories = (s: State): Memory[] => s.memories.filter((m) => 
 export const staleMemory = (memories: Memory[], m: Memory): boolean => {
   if (m.state !== 'pending' || !m.replaces) return false
   const old = memories.find((x) => x.id === m.replaces)
-  return !old || old.state !== 'active' || (m.replacesText !== undefined && old.text !== m.replacesText)
+  if (!old || old.state !== 'active') return true
+  return m.replacesRev !== undefined ? old.rev !== m.replacesRev : old.confirmedAt > m.createdAt
 }
 export const currentMemory = (memories: Memory[], m: Memory): Memory | undefined => {
   if (!m.replaces) return undefined
-  const old = memories.find((x) => x.id === m.replaces)
-  if (old?.state === 'active') return old
-  return memories.find((x) => x.state === 'active' && x.replaces === m.replaces)
+  const seen = new Set<string>()
+  let id: string | undefined = m.replaces
+  while (id && !seen.has(id)) {
+    seen.add(id)
+    const x = memories.find((y) => y.id === id)
+    if (x?.state === 'active') return x
+    const kids = memories.filter((y) => y.replaces === id).sort((a, b) => b.createdAt - a.createdAt)
+    const active = kids.find((y) => y.state === 'active')
+    if (active) return active
+    id = kids[0]?.id
+  }
+  return undefined
 }
 // A message of this window's person (one from before people has no id to compare, and was the owner's: theirs too).
 export const isMine = (s: Pick<State, 'you'>, a: Message['author']): boolean => a.kind === 'person' && (!s.you || a.id === s.you)
