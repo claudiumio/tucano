@@ -457,6 +457,16 @@ describe('a suggestion over a memory that changed', () => {
     expect(db.memory('p')?.state).toBe('active')
   })
 
+  it('a shared replacement archives its private predecessor from the same person', () => {
+    db.saveAgent(agent('a1', 'lia', { memory: 'auto' }))
+    const me = db.ownerId()
+    db.saveMemory({ id: 'n', scope: 'a1', text: 'private note', state: 'active', origin: 'agent', messageIds: [], privateTo: me, createdAt: 1, confirmedAt: 1 })
+    const r = memory.remember(db.agent('a1')!, db.conversation('c1')!, { text: 'shared note', about: 'agent', replaces: 'n' }, me)
+    expect(r.memory?.privateTo).toBeUndefined()
+    expect(r.memory?.state).toBe('active')
+    expect(db.memory('n')?.state).toBe('archived')
+  })
+
   it('accepting over an unchanged original still works and leaves unrelated memories alone', () => {
     memory.add(personScope(db.ownerId()), 'Uses vim')
     const old = original()
