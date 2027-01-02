@@ -79,6 +79,11 @@ describe('parseConsolidation', () => {
     expect(parseConsolidation('{"memories":[]}')).toBeNull()
     expect(parseConsolidation('não sei')).toBeNull()
   })
+
+  it('clips model text by grapheme so emoji never split at the boundary', () => {
+    const r = parseConsolidation(JSON.stringify({ summary: 'ok', memories: [{ op: 'add', text: '👨‍👩‍👧‍👦'.repeat(501), evidence: [1] }] }))
+    expect(r?.ops[0]).toEqual({ op: 'add', text: '👨‍👩‍👧‍👦'.repeat(500), evidence: [1] })
+  })
 })
 
 describe('summary (short term)', () => {

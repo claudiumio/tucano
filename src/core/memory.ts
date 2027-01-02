@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
-import { ENGINES, MAX_MEMORY_CHARS, memoryLength, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
+import { ENGINES, MAX_MEMORY_CHARS, clipMemory, memoryLength, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
 import type { Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
@@ -128,7 +128,7 @@ export function parseConsolidation(text: string): { summary: string; ops: Op[] }
   const ops: Op[] = []
   for (const raw of Array.isArray(memories) ? memories : []) {
     const o = (raw ?? {}) as Record<string, unknown>
-    const text = typeof o['text'] === 'string' ? [...o['text'].trim()].slice(0, MAX_MEMORY_CHARS).join('') : ''
+    const text = typeof o['text'] === 'string' ? clipMemory(o['text'].trim()) : ''
     const id = typeof o['id'] === 'string' ? o['id'] : ''
     const evidence = Array.isArray(o['evidence']) ? o['evidence'].filter((n): n is number => Number.isInteger(n)) : []
     if (o['op'] === 'add' && text) ops.push({ op: 'add', text, evidence })
