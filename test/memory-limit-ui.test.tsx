@@ -107,6 +107,17 @@ describe('memory length limit in the form', () => {
     expect(addMemory).toHaveBeenCalledWith('me', 'a'.repeat(500))
   })
 
+  it('keeps newer text typed while an earlier save is still pending', async () => {
+    let done: (ok: boolean) => void = () => {}
+    vi.mocked(addMemory).mockImplementationOnce(() => new Promise<boolean>((r) => (done = r)))
+    const input = document.querySelector('.read-add input') as HTMLInputElement
+    await type(input, 'first')
+    await submit(document.querySelector('.read-add')!)
+    await type(input, 'second')
+    await act(async () => done(true))
+    expect((document.querySelector('.read-add input') as HTMLInputElement).value).toBe('second')
+  })
+
   it('keeps the draft when the save fails', async () => {
     vi.mocked(addMemory).mockResolvedValueOnce(false)
     const input = document.querySelector('.read-add input') as HTMLInputElement
@@ -148,6 +159,19 @@ describe('memory length limit in the form', () => {
     await act(async () => new Promise((r) => setTimeout(r, 5)))
     expect(editMemory).toHaveBeenCalledWith('m1', 'c'.repeat(500))
     expect(document.querySelector('.read-line.is-editing')).toBeNull()
+  })
+
+  it('keeps newer edits typed while an earlier save is still pending', async () => {
+    let done: (ok: boolean) => void = () => {}
+    vi.mocked(editMemory).mockImplementationOnce(() => new Promise<boolean>((r) => (done = r)))
+    const edit = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Edit')!
+    await act(async () => void edit.dispatchEvent(new window.Event('click', { bubbles: true })))
+    const area = document.querySelector('.read-line.is-editing textarea') as HTMLTextAreaElement
+    await type(area, 'first')
+    await submit(document.querySelector('.read-line.is-editing')!)
+    await type(area, 'second')
+    await act(async () => done(true))
+    expect((document.querySelector('.read-line.is-editing textarea') as HTMLTextAreaElement).value).toBe('second')
   })
 
   it('keeps the editor open when the edit save fails', async () => {

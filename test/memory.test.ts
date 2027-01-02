@@ -10,6 +10,7 @@ import type { Engine, EngineEvent, Turn } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { MAX_AFTER, Memories, memorySystem, parseConsolidation, THREAD_QUIET_MS, WINDOW } from '../src/core/memory'
 import { Runner } from '../src/core/runs'
+import { limitError } from '../src/shared/rpc-shapes'
 
 const ready = { installed: true, loggedIn: true }
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({
@@ -447,6 +448,8 @@ describe('manual memory writes', () => {
     memory.add(other, '👨‍👩‍👧‍👦'.repeat(500))
     expect(active(other)).toEqual(['👨‍👩‍👧‍👦'.repeat(500)])
     expect(() => memory.add(other, '👨‍👩‍👧‍👦'.repeat(501))).toThrow('500')
+    expect(limitError('addMemory', { text: '👨‍👩‍👧‍👦'.repeat(500) })).toBeUndefined()
+    expect(limitError('editMemory', { text: '👨‍👩‍👧‍👦'.repeat(500) })).toBeUndefined()
 
     const r = memory.remember(db.agent('a1')!, db.conversation('d1')!, { text: 'é'.repeat(501), about: 'user' })
     expect(r.error).toBe(true)

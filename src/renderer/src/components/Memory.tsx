@@ -284,18 +284,21 @@ function Line({ memory, searchable, shown, children }: { memory: Memory; searcha
 function EditableLine({ memory }: { memory: Memory }): ReactNode {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(memory.text)
+  const latest = useRef(text)
+  latest.current = text
   const clean = text.trim()
   const length = memoryLength(clean)
   const over = Math.max(0, length - MAX_MEMORY_CHARS)
   const save = async (): Promise<void> => {
     if (!clean || over > 0) return
+    const submitted = text
     let saved: boolean | void
     try {
-      saved = await editMemory(memory.id, text)
+      saved = await editMemory(memory.id, submitted)
     } catch {
       return
     }
-    if (saved !== false) setEditing(false)
+    if (saved !== false && latest.current === submitted) setEditing(false)
   }
   const searchable = useStore((s) => splitForPrompt(s.memories.filter((m) => m.scope === memory.scope && m.state === 'active')).searchable.some((m) => m.id === memory.id))
   if (editing)
@@ -348,18 +351,21 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
 
 function Add({ me }: { me: string }): ReactNode {
   const [text, setText] = useState('')
+  const latest = useRef(text)
+  latest.current = text
   const clean = text.trim()
   const length = memoryLength(clean)
   const over = Math.max(0, length - MAX_MEMORY_CHARS)
   const save = async (): Promise<void> => {
     if (!clean || over > 0) return
+    const submitted = text
     let saved: boolean | void
     try {
-      saved = await addMemory('me', text)
+      saved = await addMemory('me', submitted)
     } catch {
       return
     }
-    if (saved !== false) setText('')
+    if (saved !== false && latest.current === submitted) setText('')
   }
   return (
     <form

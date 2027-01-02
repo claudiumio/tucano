@@ -231,6 +231,8 @@ function Knows({ page }: { page?: string }): ReactNode {
   const wikiRev = useStore((s) => s.wikiRev)
   const now = useNow()
   const [text, setText] = useState('')
+  const latest = useRef(text)
+  latest.current = text
   const [pages, setPages] = useState<WikiPageInfo[] | null>(null)
   useEffect(() => {
     let on = true
@@ -263,7 +265,14 @@ function Knows({ page }: { page?: string }): ReactNode {
             e.preventDefault()
             const clean = text.trim()
             if (!clean) return
-            if ((await addMemory('me', clean)) !== false) setText('')
+            const submitted = text
+            let saved: boolean | void
+            try {
+              saved = await addMemory('me', clean)
+            } catch {
+              return
+            }
+            if (saved !== false && latest.current === submitted) setText('')
           }}
         >
           <Icon name="plus" size={15} />
