@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
-import type { Db } from './db'
+import { memoryRevision, type Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
 
@@ -450,7 +450,7 @@ export class Memories {
 
   // Memories that left with a version, and those the other one brought back: what a memory took the place of
   // stands again once it is gone.
-  swapped(gone: Memory[], back: Memory[]): void {
+  swapped(gone: Memory[], back: Memory[], actor?: string): void {
     const left = new Set(gone.map((m) => m.id))
     for (const m of gone) {
       const whose = m.privateTo ?? scopePerson(m.scope)
@@ -460,7 +460,7 @@ export class Memories {
     }
     for (const m of back) {
       this.deps.emit({ type: 'memory', memory: m })
-      if (m.state === 'active') this.archiveReplaced(m)
+      if (m.state === 'active') this.archiveReplaced(m, actor)
     }
   }
 
@@ -658,14 +658,14 @@ export class Memories {
       // What one person says about another isn't a fact about either: it would reach prompts as one.
       if (op.op === 'add' && this.namesSomeoneElse(op.text, about)) continue
       const privateTo = inDm ?? this.privateIn(conv, about)
-      this.propose({ scope: personScope(about), text: op.text, origin: 'extraction', conversationId, messageIds: ids, replaces: replaces?.id, active: learning === 'auto', ...(privateTo ? { privateTo } : {}) })
+      this.propose({ scope: personScope(about), text: op.text, origin: 'extraction', conversationId, messageIds: ids, replaces: replaces?.id, active: learning === 'auto', ...(privateTo ? { privateTo } : {}), actor: about })
     }
   }
 
   // ---------- long term ----------
 
   // The one way memories come in, so every path gets the same checks.
-  private propose(p: { scope: MemoryScope; text: string; origin: Memory['origin']; agentId?: string; conversationId?: string; messageIds: string[]; replaces?: string; active: boolean; privateTo?: string }):
+  private propose(p: { scope: MemoryScope; text: string; origin: Memory['origin']; agentId?: string; conversationId?: string; messageIds: string[]; replaces?: string; active: boolean; privateTo?: string; actor?: string }):
     | { kind: 'forgotten' }
     | { kind: 'duplicate'; memory: Memory }
     | { kind: 'saved'; memory: Memory } {
@@ -687,18 +687,20 @@ export class Memories {
       id: this.newId(),
       scope: p.scope,
       text: p.text,
+      rev: memoryRevision(p.text),
       state: p.active ? 'active' : 'pending',
       origin: p.origin,
       agentId: p.agentId,
       conversationId: p.conversationId,
       messageIds: p.messageIds,
       replaces: p.replaces,
+      replacesRev: p.replaces ? this.deps.db.memory(p.replaces)?.rev : undefined,
       ...(p.privateTo ? { privateTo: p.privateTo } : {}),
       createdAt: now,
       confirmedAt: now
     }
     this.save(memory)
-    if (p.active) this.archiveReplaced(memory)
+    if (p.active) this.archiveReplaced(memory, p.actor)
     return { kind: 'saved', memory }
   }
 
@@ -725,7 +727,7 @@ export class Memories {
       .reverse()
       .find((m) => m.author.kind === 'person' && m.author.id === personId)
     const active = agent.memory === 'auto'
-    const r = this.propose({ scope, text, origin: 'agent', agentId: agent.id, conversationId: conv.id, messageIds: lastMine ? [lastMine.id] : [], replaces, active, ...(privateTo ? { privateTo } : {}) })
+    const r = this.propose({ scope, text, origin: 'agent', agentId: agent.id, conversationId: conv.id, messageIds: lastMine ? [lastMine.id] : [], replaces, active, ...(privateTo ? { privateTo } : {}), actor: personId })
     if (r.kind === 'forgotten') return { reply: L('core.memory.thatWasForgottenAtTheUsers') }
     if (r.kind === 'duplicate') return { reply: L('core.memory.thatsAlreadyInMemory') }
     return active
@@ -748,7 +750,7 @@ export class Memories {
   edit(id: string, text: string): void {
     const m = this.deps.db.memory(id)
     const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
-    if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, confirmedAt: Date.now() })
+    if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, rev: memoryRevision(clean), confirmedAt: Date.now() })
   }
 
   confirm(id: string): void {
@@ -756,13 +758,23 @@ export class Memories {
     if (m?.state === 'active') this.save({ ...m, confirmedAt: Date.now() })
   }
 
-  decide(id: string, accept: boolean): void {
+  decide(id: string, accept: boolean, replace = false, actor?: string): void {
     const m = this.deps.db.memory(id)
     if (m?.state !== 'pending') return
     if (!accept) return this.remove(id) // a discarded suggestion was never a memory
-    const memory: Memory = { ...m, state: 'active', confirmedAt: Date.now() }
-    this.save(memory)
-    this.archiveReplaced(memory)
+    this.deps.db.tx(() => {
+      const now = this.deps.db.memory(id)
+      if (now?.state !== 'pending') return
+      if (now.replaces && !replace) {
+        const old = this.deps.db.memory(now.replaces)
+        if (!old || old.state !== 'active') return
+        const changed = now.replacesRev !== undefined ? old.rev !== now.replacesRev : old.confirmedAt > now.createdAt
+        if (changed) return
+      }
+      const memory: Memory = { ...now, state: 'active', confirmedAt: Date.now() }
+      this.save(memory)
+      this.archiveReplaced(memory, actor)
+    })
   }
 
   // Keeps the text as a record, so it is not learned again.
@@ -781,9 +793,29 @@ export class Memories {
     if (conv) this.deps.emit({ type: 'conversation', conversation: conv })
   }
 
-  private archiveReplaced(m: Memory): void {
-    const old = m.replaces ? this.deps.db.memory(m.replaces) : undefined
-    if (old?.state === 'active') this.save({ ...old, state: 'archived' })
+  private archiveReplaced(m: Memory, actor?: string): void {
+    if (!m.replaces) return
+    const domain = (x: Memory): string | undefined => x.privateTo ?? scopePerson(x.scope)
+    const mine = domain(m)
+    const person = actor ?? mine
+    const visible = (x: Memory): boolean => {
+      const d = domain(x)
+      return d === mine || d === undefined || (person !== undefined && d === person)
+    }
+    const old = this.deps.db.memory(m.replaces)
+    if (old?.state === 'active' && visible(old)) this.save({ ...old, state: 'archived' })
+    const replaced = new Set([m.replaces])
+    const all = this.deps.db.memories()
+    for (let added = true; added; ) {
+      added = false
+      for (const x of all) {
+        if (x.id !== m.id && !replaced.has(x.id) && x.replaces && replaced.has(x.replaces)) {
+          replaced.add(x.id)
+          added = true
+        }
+      }
+    }
+    for (const x of all) if (x.id !== m.replaces && replaced.has(x.id) && x.state === 'active' && visible(x)) this.save({ ...x, state: 'archived' })
   }
 
   private save(m: Memory): void {

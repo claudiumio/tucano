@@ -460,6 +460,7 @@ public struct Routine: Decodable, Identifiable, Hashable, Sendable {
 public struct Memory: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var text: String
+    public var rev: String?
     public var state: String
     public var origin: String
     public var agentId: String?
@@ -467,12 +468,15 @@ public struct Memory: Decodable, Identifiable, Hashable, Sendable {
     public var scope: String // "person:<id>" (someone's own; "me" on an older server), or an agent's id
     public var confirmedAt: Double
     public var privateTo: String? // an agent's note made in a DM: that DM's person's alone
+    public var replaces: String?
+    public var replacesRev: String?
 
-    enum K: String, CodingKey { case id, text, state, origin, agentId, createdAt, scope, confirmedAt, privateTo }
+    enum K: String, CodingKey { case id, text, rev, state, origin, agentId, createdAt, scope, confirmedAt, privateTo, replaces, replacesRev }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         text = c.value(.text, "")
+        rev = c.maybe(.rev)
         state = c.value(.state, "active")
         origin = c.value(.origin, "me")
         agentId = c.maybe(.agentId)
@@ -480,6 +484,8 @@ public struct Memory: Decodable, Identifiable, Hashable, Sendable {
         scope = c.value(.scope, "me")
         confirmedAt = c.value(.confirmedAt, 0)
         privateTo = c.maybe(.privateTo)
+        replaces = c.maybe(.replaces)
+        replacesRev = c.maybe(.replacesRev)
     }
 
     /// Whose own memory it is (a person's id), or nil when it's an agent's. "me": an older server's one person.

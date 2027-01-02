@@ -2814,12 +2814,12 @@ const laterThan = (before = 0): number => Math.max(Date.now(), before + 1)
 
 // Another version of a message takes the place of the one shown, for everyone who reads the conversation: what
 // followed the old one leaves the screens and the agents' reach, and what followed the new one is back.
-function changeVersion(c: Conversation, m: Message, tail: string[], to: { text: string } | { n: number }): void {
+function changeVersion(c: Conversation, m: Message, tail: string[], to: { text: string } | { n: number }, actor?: string): void {
   const replies = tail.flatMap((id) => db.message(id) ?? [])
   const learned = memory.learnedIn([m.id, ...tail], replies)
   const gone = learned.flatMap((id) => db.memory(id) ?? [])
   const { back, memories, startOver } = db.swapVersion(m.id, tail, learned, to, laterThan(m.editedAt))
-  memory.swapped(gone, memories)
+  memory.swapped(gone, memories, actor)
   emit({ type: 'messages_removed', conversationId: c.id, ids: tail, artifacts: [] })
   emit({ type: 'message', message: db.message(m.id)! })
   // Straight to the pages: it was all news once, and coming back it isn't (no unread mark, no notice on the phone).
@@ -3421,7 +3421,7 @@ const api: Handlers = {
     if (!tail.some((x) => x.author.kind === 'person')) {
       const stopped = runner.letGo([m.id, ...tail.map((x) => x.id)], ctx.person, L('core.runs.itsMessageWasEdited'))
       const gone = [...new Set([...stopped, ...followed(m, c).map((x) => x.id)])].filter((id) => id !== m.id) // with what stopping them just said there
-      if (answered || gone.some((id) => db.message(id)?.author.kind === 'agent')) changeVersion(c, m, gone, { text: said })
+      if (answered || gone.some((id) => db.message(id)?.author.kind === 'agent')) changeVersion(c, m, gone, { text: said }, ctx.person.id)
       else {
         if (gone.length) db.deleteMessages(gone) // lines of the app about the old words ("Ana was told")
         db.editMessage(messageId, said, laterThan(m.editedAt))
@@ -3446,7 +3446,7 @@ const api: Handlers = {
     if (!onlyMine(ctx.person.id, tail)) throw new Error(L('core.index.someoneWroteAfterIt'))
     const ids = new Set(tail.map((x) => x.id))
     if (underWay(m, tail) || db.openDelegations().some((d) => ids.has(d.originMessageId) || ids.has(d.rootId))) throw new Error(L('core.index.waitForTheReplyToSwitch'))
-    changeVersion(c, m, [...ids], { n })
+    changeVersion(c, m, [...ids], { n }, ctx.person.id)
   },
   deleteMessage: ({ messageId }, ctx) => {
     reachMessage(ctx, messageId)
@@ -4587,7 +4587,7 @@ const api: Handlers = {
   },
   editMemory: ({ id, text }, ctx) => (ownMemory(ctx, id), memory.edit(id, text)),
   confirmMemory: ({ id }, ctx) => (ownMemory(ctx, id), memory.confirm(id)),
-  decideMemory: ({ id, accept }, ctx) => (ownMemory(ctx, id), memory.decide(id, accept)),
+  decideMemory: ({ id, accept, replace }, ctx) => (ownMemory(ctx, id), memory.decide(id, accept, replace === true, ctx.person.id)),
   forgetMemory: ({ id, reason }, ctx) => (ownMemory(ctx, id), memory.forget(id, reason?.trim() || undefined)),
   purgeMemory: ({ id }, ctx) => (ownMemory(ctx, id), memory.purge(id)),
   // The agents read it as the conversation so far: a channel's is its managers' to write.

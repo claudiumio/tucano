@@ -110,6 +110,20 @@ describe('memories kept in a reply', () => {
     expect(decideMemory).toHaveBeenCalledWith('m2', false)
   })
 
+  it('a stale suggestion shows the current value and applies only on a new decision', async () => {
+    memories = [
+      { ...memory('m1', 'Delivery is at 12pm'), rev: 'r12' },
+      { ...memory('m2', 'Delivery is at 10am', 'pending'), replaces: 'm1', replacesRev: 'r9' }
+    ]
+    await show(<MemoryNotes ids={['m2']} />)
+    expect(text()).toContain('A memória original mudou ou não está mais ativa.')
+    expect(text()).toContain('Atual: Delivery is at 12pm')
+    await click(button('Usar esta sugestão'))
+    expect(decideMemory).toHaveBeenCalledWith('m2', true, true)
+    await click(button('Manter a atual'))
+    expect(decideMemory).toHaveBeenCalledWith('m2', false)
+  })
+
   it('only pending ones: no pill at all', async () => {
     memories = [memory('m1', 'Quer esta', 'pending')]
     await show(<MemoryNotes ids={['m1']} />)

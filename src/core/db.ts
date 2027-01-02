@@ -81,6 +81,8 @@ const JEV_KEY = 'typesafe:key' // jev.ts's JEV_SECRET: the router's key goes wit
 const CLASSIFIER_KEYS = 'classifier:%:key' // classifiers.ts's classifierSecret: each row's key, the same way
 const AWAITED = 'storeAwaited' // the note (meta) with what the store's agents still wait for
 
+export const memoryRevision = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
+
 // Each entry runs once, in order; PRAGMA user_version records how far we got.
 export const MIGRATIONS = [
   `
@@ -1083,7 +1085,9 @@ const COLUMNS: [string, string, string][] = [
   ['messages', 'version', 'INTEGER'],
   ['messages', 'versions', 'INTEGER'],
   // An agent whose skill proposals apply on their own (Agent.skillsAuto): 1; unset, each waits for a yes.
-  ['agents', 'skills_auto', 'INTEGER']
+  ['agents', 'skills_auto', 'INTEGER'],
+  // The superseded memory's revision when a suggestion was made (Memory.replacesRev).
+  ['memories', 'replaces_rev', 'TEXT']
 ]
 
 // A version of a message put away (message_versions): what the message itself said, and the rows of what followed it.
@@ -3236,16 +3240,19 @@ export class Db {
   // ---------- memories ----------
 
   private toMemory(r: Row): Memory {
+    const text = str(r['text'])
     return {
       id: str(r['id']),
       scope: str(r['scope']),
-      text: str(r['text']),
+      text,
+      rev: memoryRevision(text),
       state: str(r['state']) as MemoryState,
       origin: str(r['origin']) as Memory['origin'],
       agentId: r['agent_id'] ? str(r['agent_id']) : undefined,
       conversationId: r['conversation_id'] ? str(r['conversation_id']) : undefined,
       messageIds: JSON.parse(str(r['message_ids']) || '[]') as string[],
       replaces: r['replaces'] ? str(r['replaces']) : undefined,
+      replacesRev: r['replaces_rev'] ? str(r['replaces_rev']) : undefined,
       reason: r['reason'] ? str(r['reason']) : undefined,
       ...(r['private_to'] ? { privateTo: str(r['private_to']) } : {}),
       createdAt: Number(r['created_at']),
@@ -3275,11 +3282,11 @@ export class Db {
   saveMemory(m: Memory): void {
     this.db
       .prepare(
-        `INSERT INTO memories (id, scope, text, state, origin, agent_id, conversation_id, message_ids, replaces, reason, private_to, created_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO memories (id, scope, text, state, origin, agent_id, conversation_id, message_ids, replaces, replaces_rev, reason, private_to, created_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET text = excluded.text, state = excluded.state, reason = excluded.reason, private_to = excluded.private_to, confirmed_at = excluded.confirmed_at`
       )
-      .run(m.id, this.scopeOf(m.scope), m.text, m.state, m.origin, m.agentId ?? null, m.conversationId ?? null, JSON.stringify(m.messageIds), m.replaces ?? null, m.reason ?? null, m.privateTo ?? null, m.createdAt, m.confirmedAt)
+      .run(m.id, this.scopeOf(m.scope), m.text, m.state, m.origin, m.agentId ?? null, m.conversationId ?? null, JSON.stringify(m.messageIds), m.replaces ?? null, m.replacesRev ?? null, m.reason ?? null, m.privateTo ?? null, m.createdAt, m.confirmedAt)
   }
 
   deleteMemory(id: string): void {

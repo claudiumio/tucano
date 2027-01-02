@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent } from '../src/shared/rpc'
-import { personScope, type Agent, type Author, type EngineId, type Message, type Settings } from '../src/shared/types'
+import { personScope, type Agent, type Author, type EngineId, type Memory, type Message, type Settings } from '../src/shared/types'
 import { Db } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine, EngineEvent, Turn } from '../src/core/engines/types'
@@ -361,6 +361,120 @@ describe('remember (long term)', () => {
     expect(r.memory?.state).toBe('active')
     expect(db.memory(old!.id)?.state).toBe('archived')
     expect(active()).toEqual(['usa o projeto Pagamentos no Linear'])
+  })
+})
+
+describe('a suggestion over a memory that changed', () => {
+  const suggest = (oldId: string, text: string): string =>
+    memory.remember(db.agent('a1')!, db.conversation('d1')!, { text, about: 'user', replaces: oldId }).memory!.id
+  const original = (): string => db.memories({ state: 'active' }).find((m) => m.text === 'Delivery is at 9am')!.id
+
+  beforeEach(() => {
+    db.saveAgent(agent('a1', 'lia', { memory: 'approve' }))
+    memory.add(personScope(db.ownerId()), 'Delivery is at 9am')
+  })
+
+  it('stores a revision token, not the original text, in a suggestion', () => {
+    const pending = suggest(original(), 'Delivery is at 10am')
+    const stored = db.memory(pending)!
+    expect(stored.replacesRev).toBeTruthy()
+    expect(stored.replacesRev).not.toBe('Delivery is at 9am')
+    expect(JSON.stringify(stored)).not.toContain('Delivery is at 9am')
+  })
+
+  it('treats an older suggestion without a revision token as stale after an edit', () => {
+    const old = original()
+    const at = Date.now()
+    db.saveMemory({ id: 'legacy', scope: personScope(db.ownerId()), text: 'Delivery is at 10am', state: 'pending', origin: 'agent', messageIds: [], replaces: old, createdAt: at - 1000, confirmedAt: at - 1000 })
+    memory.edit(old, 'Delivery is at 12pm')
+    memory.decide('legacy', true)
+    expect(active()).toEqual(['Delivery is at 12pm'])
+    expect(db.memory('legacy')?.state).toBe('pending')
+  })
+
+  it('accepting after a manual edit leaves the edit active until a new decision', () => {
+    const pending = suggest(original(), 'Delivery is at 10am')
+    memory.edit(original(), 'Delivery is at 12pm')
+
+    memory.decide(pending, true)
+    expect(active()).toEqual(['Delivery is at 12pm'])
+    expect(db.memory(pending)?.state).toBe('pending')
+
+    memory.decide(pending, false)
+    expect(db.memory(pending)).toBeUndefined()
+    expect(active()).toEqual(['Delivery is at 12pm'])
+  })
+
+  it('a new explicit decision can replace the current value', () => {
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+    memory.edit(old, 'Delivery is at 12pm')
+
+    memory.decide(pending, true, true)
+    expect(active()).toEqual(['Delivery is at 10am'])
+    expect(db.memory(old)?.state).toBe('archived')
+  })
+
+  it('two suggestions over the same original cannot both stay active', () => {
+    const old = original()
+    const first = suggest(old, 'Delivery is at 10am')
+    const second = suggest(old, 'Delivery is at 11am')
+
+    memory.decide(first, true)
+    memory.decide(second, true)
+    expect(active()).toEqual(['Delivery is at 10am'])
+    expect(db.memory(second)?.state).toBe('pending')
+
+    memory.decide(second, true, true)
+    expect(active()).toEqual(['Delivery is at 11am'])
+  })
+
+  it('does not revive a forgotten original by accepting a stale suggestion', () => {
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+    memory.forget(old, 'no longer true')
+
+    memory.decide(pending, true)
+    expect(db.memory(old)?.state).toBe('forgotten')
+    expect(active()).toEqual([])
+    expect(db.memory(pending)?.state).toBe('pending')
+
+    memory.decide(pending, true, true)
+    expect(db.memory(old)?.state).toBe('forgotten')
+    expect(active()).toEqual(['Delivery is at 10am'])
+  })
+
+  it('an explicit private replace retires a shared current value but not another person\'s private one', () => {
+    const me = db.ownerId()
+    const note = (id: string, text: string, state: Memory['state'], extra: Partial<Memory> = {}): Memory => ({ id, scope: 'a1', text, state, origin: 'agent', messageIds: [], createdAt: 1, confirmedAt: 1, ...extra })
+    db.saveMemory(note('s', 'shared', 'archived'))
+    db.saveMemory(note('z', 'shared newer', 'active', { replaces: 's', createdAt: 3 }))
+    db.saveMemory(note('theirs', 'their private', 'active', { replaces: 's', privateTo: 'someone-else', createdAt: 2 }))
+    db.saveMemory(note('p', 'my private', 'pending', { replaces: 's', replacesRev: 'old', privateTo: me, createdAt: 4 }))
+    memory.decide('p', true, true)
+    expect(db.memory('z')?.state).toBe('archived')
+    expect(db.memory('theirs')?.state).toBe('active')
+    expect(db.memory('p')?.state).toBe('active')
+  })
+
+  it('a shared replacement archives its private predecessor from the same person', () => {
+    db.saveAgent(agent('a1', 'lia', { memory: 'auto' }))
+    const me = db.ownerId()
+    db.saveMemory({ id: 'n', scope: 'a1', text: 'private note', state: 'active', origin: 'agent', messageIds: [], privateTo: me, createdAt: 1, confirmedAt: 1 })
+    const r = memory.remember(db.agent('a1')!, db.conversation('c1')!, { text: 'shared note', about: 'agent', replaces: 'n' }, me)
+    expect(r.memory?.privateTo).toBeUndefined()
+    expect(r.memory?.state).toBe('active')
+    expect(db.memory('n')?.state).toBe('archived')
+  })
+
+  it('accepting over an unchanged original still works and leaves unrelated memories alone', () => {
+    memory.add(personScope(db.ownerId()), 'Uses vim')
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+
+    memory.decide(pending, true)
+    expect(active().sort()).toEqual(['Delivery is at 10am', 'Uses vim'])
+    expect(db.memory(old)?.state).toBe('archived')
   })
 })
 

@@ -28,6 +28,29 @@ import { Models } from './AgentEditor';
 import { usageTokens } from './Team';
 import { FormColumn, FormError, FormField, FormPicker, FormSection, FormSheet, rememberHaptics } from './TeamKit';
 
+function staleSuggestion(m: Memory, memories: Memory[]): boolean {
+  if (m.state !== 'pending' || m.replaces == null) return false;
+  const old = memories.find((x) => x.id === m.replaces);
+  if (old == null || old.state !== 'active') return true;
+  return m.replacesRev != null ? old.rev !== m.replacesRev : old.confirmedAt > m.createdAt;
+}
+
+function currentValue(m: Memory, memories: Memory[]): Memory | null {
+  let id: string | null = m.replaces;
+  const seen = new Set<string>();
+  while (id != null && !seen.has(id)) {
+    seen.add(id);
+    const x = memories.find((y) => y.id === id);
+    if (x == null) return null;
+    if (x.state === 'active') return x;
+    const kids = memories.filter((y) => y.replaces === id).sort((a, b) => b.createdAt - a.createdAt);
+    const active = kids.find((y) => y.state === 'active');
+    if (active != null) return active;
+    id = kids[0]?.id ?? null;
+  }
+  return null;
+}
+
 /** What the team remembers: what waits for a yes, what's in use (edit, "still valid", forget), and adding one. (MemoryScreen) */
 export function MemoryScreen() {
   const store = useStore();
@@ -69,32 +92,42 @@ export function MemoryScreen() {
             <Text style={[body(14),{color:T.text2}]}>{t('Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki.')}</Text>
             {pending.length > 0 ? (
               <FormSection header={t('Querem guardar')}>
-                {pending.map((m) => (
-                  <View key={m.id} style={{ paddingVertical: 10, gap: 10 }}>
-                    <MemoryLine store={store} m={m} />
-                    {mayChange(m) ? (
-                      <View style={{ flexDirection: 'row', gap: 10 }}>
-                        <SoftButton
-                          title={t('Não guardar')}
-                          style={{ flex: 1 }}
-                          onClick={() => {
-                            store.launch(() => store.perform('decideMemory', { id: m.id, accept: false }, t('Não consegui recusar.')));
-                          }}
-                        />
-                        <SoftButton
-                          title={t('Guardar')}
-                          style={{ flex: 1 }}
-                          color={T.action}
-                          text="#ffffff"
-                          onClick={() => {
-                            haptics.success();
-                            store.launch(() => store.perform('decideMemory', { id: m.id, accept: true }, t('Não consegui guardar.')));
-                          }}
-                        />
-                      </View>
-                    ) : null}
-                  </View>
-                ))}
+                {pending.map((m) => {
+                  const stale = staleSuggestion(m, store.memories);
+                  const current = currentValue(m, store.memories);
+                  return (
+                    <View key={m.id} style={{ paddingVertical: 10, gap: 10 }}>
+                      <MemoryLine store={store} m={m} />
+                      {stale ? (
+                        <>
+                          <Text style={[body(12), { color: T.text3 }]}>{t('A memória original mudou ou não está mais ativa.')}</Text>
+                          {current != null ? <Text style={[body(12), { color: T.text2 }]}>{t('Atual: %@', current.text)}</Text> : null}
+                        </>
+                      ) : null}
+                      {mayChange(m) ? (
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                          <SoftButton
+                            title={stale && current != null ? t('Manter a atual') : t('Não guardar')}
+                            style={{ flex: 1 }}
+                            onClick={() => {
+                              store.launch(() => store.perform('decideMemory', { id: m.id, accept: false }, t('Não consegui recusar.')));
+                            }}
+                          />
+                          <SoftButton
+                            title={stale ? t('Usar esta sugestão') : t('Guardar')}
+                            style={{ flex: 1 }}
+                            color={T.action}
+                            text="#ffffff"
+                            onClick={() => {
+                              haptics.success();
+                              store.launch(() => store.perform('decideMemory', { id: m.id, accept: true, ...(stale ? { replace: true } : {}) }, t('Não consegui guardar.')));
+                            }}
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </FormSection>
             ) : null}
             {active.length > 0 ? (

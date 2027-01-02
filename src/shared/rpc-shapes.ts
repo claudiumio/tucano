@@ -127,7 +127,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   addMemory: { scope: 's', text: 's' },
   editMemory: { id: 's', text: 's' },
   confirmMemory: { id: 's' },
-  decideMemory: { id: 's', accept: 'b' },
+  decideMemory: { id: 's', accept: 'b', replace: 'b?' },
   forgetMemory: { id: 's', reason: 's?' },
   purgeMemory: { id: 's' },
   editSummary: { conversationId: 's', text: 's' },

@@ -61,6 +61,8 @@ import { archiveSkill, archiveThread, canEditChannel, restoreSkill,
   openDialog,
   decideApproval,
   decideMemory,
+  currentMemory,
+  staleMemory,
   describeSchedule,
   editSummary,
   editThreadSummary,
@@ -2662,19 +2664,29 @@ export function MemoryNotes({ ids }: { ids: string[] }): ReactNode {
       )}
       {memories
         .filter((m) => m.state === 'pending')
-        .map((m) => (
-          <div key={m.id} className="memory-chip memory-chip--pending">
-            <Icon name="book" size={13} />
-            <span className="memory-chip__label">{L('ui.conversation.wantsToKeep')}:</span>
-            <span className="memory-chip__text">{m.text}</span>
-            <button className="btn btn--xs btn--primary" onClick={() => decideMemory(m.id, true)}>
-              {L('ui.conversation.keep')}
-            </button>
-            <button className="btn btn--xs btn--ghost" onClick={() => decideMemory(m.id, false)}>
-              {L('ui.conversation.discard')}
-            </button>
-          </div>
-        ))}
+        .map((m) => {
+          const current = currentMemory(all, m)
+          const stale = staleMemory(all, m)
+          return (
+            <div key={m.id} className="memory-chip memory-chip--pending">
+              <Icon name="book" size={13} />
+              <span className="memory-chip__label">{L('ui.conversation.wantsToKeep')}:</span>
+              <span className="memory-chip__text">{m.text}</span>
+              {stale && (
+                <span className="muted small">
+                  {L('ui.memory.changedSinceTheSuggestion')}
+                  {current && ` ${L('ui.memory.currentValue', { text: current.text })}`}
+                </span>
+              )}
+              <button className="btn btn--xs btn--primary" onClick={() => (stale ? decideMemory(m.id, true, true) : decideMemory(m.id, true))}>
+                {stale ? L('ui.memory.useSuggestion') : L('ui.conversation.keep')}
+              </button>
+              <button className="btn btn--xs btn--ghost" onClick={() => decideMemory(m.id, false)}>
+                {stale && current ? L('ui.memory.keepCurrent') : L('ui.conversation.discard')}
+              </button>
+            </div>
+          )
+        })}
     </>
   )
 }
