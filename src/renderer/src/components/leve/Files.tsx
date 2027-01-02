@@ -231,6 +231,8 @@ function Knows({ page }: { page?: string }): ReactNode {
   const wikiRev = useStore((s) => s.wikiRev)
   const now = useNow()
   const [text, setText] = useState('')
+  const latest = useRef(text)
+  latest.current = text
   const [pages, setPages] = useState<WikiPageInfo[] | null>(null)
   useEffect(() => {
     let on = true
@@ -259,11 +261,18 @@ function Knows({ page }: { page?: string }): ReactNode {
         <h2 className="lv-h2">{L('ui.leve.files.aboutYou')}</h2>
         <form
           className="lv-teach"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
-            if (!text.trim()) return
-            addMemory('me', text.trim())
-            setText('')
+            const clean = text.trim()
+            if (!clean) return
+            const submitted = text
+            let saved: boolean | void
+            try {
+              saved = await addMemory('me', clean)
+            } catch {
+              return
+            }
+            if (saved !== false && latest.current === submitted) setText('')
           }}
         >
           <Icon name="plus" size={15} />

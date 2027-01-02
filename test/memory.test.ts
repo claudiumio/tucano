@@ -10,6 +10,7 @@ import type { Engine, EngineEvent, Turn } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { MAX_AFTER, Memories, memorySystem, parseConsolidation, THREAD_QUIET_MS, WINDOW } from '../src/core/memory'
 import { Runner } from '../src/core/runs'
+import { limitError } from '../src/shared/rpc-shapes'
 
 const ready = { installed: true, loggedIn: true }
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({
@@ -77,6 +78,11 @@ describe('parseConsolidation', () => {
   it('needs a summary', () => {
     expect(parseConsolidation('{"memories":[]}')).toBeNull()
     expect(parseConsolidation('não sei')).toBeNull()
+  })
+
+  it('clips model text by grapheme so emoji never split at the boundary', () => {
+    const r = parseConsolidation(JSON.stringify({ summary: 'ok', memories: [{ op: 'add', text: '👨‍👩‍👧‍👦'.repeat(501), evidence: [1] }] }))
+    expect(r?.ops[0]).toEqual({ op: 'add', text: '👨‍👩‍👧‍👦'.repeat(500), evidence: [1] })
   })
 })
 
@@ -413,5 +419,45 @@ describe('extraction', () => {
     await runner.send('c1', '@theo oi')
     await settle()
     expect(agentTurns('theo')[0]!.prompt).not.toContain('PR pequeno')
+  })
+})
+
+describe('manual memory writes', () => {
+  it('keeps 499 and 500 characters after trimming and rejects 501 without touching the stored text', () => {
+    const scope = personScope(db.ownerId())
+    memory.add(scope, `  ${'a'.repeat(499)}  `)
+    memory.add(scope, `  ${'b'.repeat(500)}  `)
+    expect(active(scope)).toEqual(['a'.repeat(499), 'b'.repeat(500)])
+    expect(() => memory.add(scope, `${'c'.repeat(500)}d`)).toThrow('500')
+    expect(active(scope)).toEqual(['a'.repeat(499), 'b'.repeat(500)])
+
+    const [first] = db.memories({ scope, state: 'active' })
+    memory.edit(first!.id, `  ${'d'.repeat(500)}  `)
+    expect(db.memory(first!.id)?.text).toBe('d'.repeat(500))
+    expect(() => memory.edit(first!.id, `${'e'.repeat(500)}f`)).toThrow('500')
+    expect(db.memory(first!.id)?.text).toBe('d'.repeat(500))
+  })
+
+  it('counts code points so emoji and accents never split at the boundary', () => {
+    const scope = personScope(db.ownerId())
+    memory.add(scope, '😀'.repeat(500))
+    expect(active(scope)).toEqual(['😀'.repeat(500)])
+    expect(() => memory.add(scope, '😀'.repeat(501))).toThrow('500')
+    expect(active(scope)).toEqual(['😀'.repeat(500)])
+
+    memory.add(scope, 'e\u0301'.repeat(500))
+    expect(active(scope)).toEqual(['😀'.repeat(500), 'e\u0301'.repeat(500)])
+    expect(() => memory.add(scope, 'e\u0301'.repeat(501))).toThrow('500')
+
+    const other = personScope('p-other')
+    memory.add(other, '👨‍👩‍👧‍👦'.repeat(500))
+    expect(active(other)).toEqual(['👨‍👩‍👧‍👦'.repeat(500)])
+    expect(() => memory.add(other, '👨‍👩‍👧‍👦'.repeat(501))).toThrow('500')
+    expect(limitError('addMemory', { text: '👨‍👩‍👧‍👦'.repeat(500) })).toBeUndefined()
+    expect(limitError('editMemory', { text: '👨‍👩‍👧‍👦'.repeat(500) })).toBeUndefined()
+
+    const r = memory.remember(db.agent('a1')!, db.conversation('d1')!, { text: 'é'.repeat(501), about: 'user' })
+    expect(r.error).toBe(true)
+    expect(r.reply).toContain('500')
   })
 })

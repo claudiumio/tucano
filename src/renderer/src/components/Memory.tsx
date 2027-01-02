@@ -1,6 +1,7 @@
 // Memory: what the agents remember, as a page to read. Each memory is just its
 // sentence; where it came from and what to do with it show on hover.
 import { L, locale } from '../../../shared/lang'
+import { MAX_MEMORY_CHARS, memoryLength } from '../../../shared/types'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   addMemory,
@@ -283,6 +284,22 @@ function Line({ memory, searchable, shown, children }: { memory: Memory; searcha
 function EditableLine({ memory }: { memory: Memory }): ReactNode {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(memory.text)
+  const latest = useRef(text)
+  latest.current = text
+  const clean = text.trim()
+  const length = memoryLength(clean)
+  const over = Math.max(0, length - MAX_MEMORY_CHARS)
+  const save = async (): Promise<void> => {
+    if (!clean || over > 0) return
+    const submitted = text
+    let saved: boolean | void
+    try {
+      saved = await editMemory(memory.id, submitted)
+    } catch {
+      return
+    }
+    if (saved !== false && latest.current === submitted) setEditing(false)
+  }
   const searchable = useStore((s) => splitForPrompt(s.memories.filter((m) => m.scope === memory.scope && m.state === 'active')).searchable.some((m) => m.id === memory.id))
   if (editing)
     return (
@@ -290,8 +307,7 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
         className="read-line is-editing"
         onSubmit={(e) => {
           e.preventDefault()
-          editMemory(memory.id, text)
-          setEditing(false)
+          void save()
         }}
       >
         <textarea
@@ -301,16 +317,21 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') setEditing(false), setText(memory.text)
-            if (e.key === 'Enter' && !e.shiftKey && text.trim()) e.preventDefault(), editMemory(memory.id, text), setEditing(false)
+            if (e.key === 'Enter' && !e.shiftKey && clean) {
+              e.preventDefault()
+              void save()
+            }
           }}
         />
         <div className="read-line__meta is-on">
-          <span className="read-line__meta-text">{L('ui.memory.enterSavesEscCancels')}</span>
+          <span className="read-line__meta-text">
+            {over > 0 ? L('ui.memory.tooLongRemoveN', { n: over }) : L('ui.memory.enterSavesEscCancels')} · {length}/{MAX_MEMORY_CHARS}
+          </span>
           <span className="grow" />
           <button type="button" className="text-btn" onClick={() => (setEditing(false), setText(memory.text))}>
             {L('ui.memory.cancel')}
           </button>
-          <button className="text-btn text-btn--strong" disabled={!text.trim()}>
+          <button type="button" className="text-btn text-btn--strong" disabled={!clean || over > 0} onClick={() => void save()}>
             {L('ui.memory.save')}
           </button>
         </div>
@@ -330,19 +351,50 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
 
 function Add({ me }: { me: string }): ReactNode {
   const [text, setText] = useState('')
+  const latest = useRef(text)
+  latest.current = text
+  const clean = text.trim()
+  const length = memoryLength(clean)
+  const over = Math.max(0, length - MAX_MEMORY_CHARS)
+  const save = async (): Promise<void> => {
+    if (!clean || over > 0) return
+    const submitted = text
+    let saved: boolean | void
+    try {
+      saved = await addMemory('me', submitted)
+    } catch {
+      return
+    }
+    if (saved !== false && latest.current === submitted) setText('')
+  }
   return (
     <form
       className="read-add"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!text.trim()) return
-        addMemory('me', text)
-        setText('')
+        void save()
       }}
     >
       <Icon name="plus" size={15} />
-      <input value={text} placeholder={L('ui.memory.teachItSomethingAboutYou', { me })} onChange={(e) => setText(e.target.value)} />
-      {text.trim() && <span className="read-add__hint">{L('ui.memory.enterToSave')}</span>}
+      <input
+        value={text}
+        placeholder={L('ui.memory.teachItSomethingAboutYou', { me })}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            void save()
+          }
+        }}
+      />
+      <span className="read-add__hint">
+        {length}/{MAX_MEMORY_CHARS}
+      </span>
+      {over > 0 ? (
+        <span className="read-add__hint">{L('ui.memory.tooLongRemoveN', { n: over })}</span>
+      ) : (
+        clean && <span className="read-add__hint">{L('ui.memory.enterToSave')}</span>
+      )}
     </form>
   )
 }

@@ -1427,6 +1427,10 @@ export interface Memory {
   confirmedAt: number // creation, edit, "still valid", or reinforced by a later conversation
 }
 
+export const MAX_MEMORY_CHARS = 500
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+export const memoryLength = (text: string): number => [...graphemes.segment(text)].length
+export const clipMemory = (text: string): string => [...graphemes.segment(text)].slice(0, MAX_MEMORY_CHARS).map((s) => s.segment).join('')
 export const SUMMARY_WINDOW = 30 // messages kept verbatim after a consolidation
 export const SUMMARY_MAX_AFTER = 50 // more than this after the summary triggers one
 export const STALE_DAYS = 60
