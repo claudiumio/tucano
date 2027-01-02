@@ -6,6 +6,7 @@ import {
   addMemory,
   agentById,
   confirmMemory,
+  currentMemory,
   decideMemory,
   editMemory,
   forgetMemory,
@@ -13,6 +14,7 @@ import {
   navigate,
   purgeMemory,
   splitForPrompt,
+  staleMemory,
   useStore,
   STALE_DAYS,
   type Agent,
@@ -152,14 +154,7 @@ export function MemoryPage(): ReactNode {
           {pending.length > 0 && (
             <ReadGroup title={L('ui.memory.new')} lead={L('ui.memory.saveASuggestionToAddItTo')}>
               {pending.map((m) => (
-                <Line key={m.id} memory={m} shown>
-                  <button className="text-btn text-btn--strong" onClick={() => decideMemory(m.id, true)}>
-                    {L('ui.memory.keep')}
-                  </button>
-                  <button className="text-btn" onClick={() => decideMemory(m.id, false)}>
-                    {L('ui.memory.discard')}
-                  </button>
-                </Line>
+                <PendingLine key={m.id} memory={m} />
               ))}
             </ReadGroup>
           )}
@@ -259,16 +254,38 @@ function Meta({ memory, searchable }: { memory: Memory; searchable?: boolean }):
   )
 }
 
-function Line({ memory, searchable, shown, children }: { memory: Memory; searchable?: boolean; shown?: boolean; children?: ReactNode }): ReactNode {
+function PendingLine({ memory }: { memory: Memory }): ReactNode {
+  const memories = useStore((s) => s.memories)
+  const current = currentMemory(memories, memory)
+  const stale = staleMemory(memories, memory)
+  const note = stale ? (
+    <p className="read-line__prev">
+      {L('ui.memory.changedSinceTheSuggestion')}
+      {current && ` ${L('ui.memory.currentValue', { text: current.text })}`}
+    </p>
+  ) : undefined
+  return (
+    <Line memory={memory} shown note={note}>
+      <button className="text-btn text-btn--strong" onClick={() => (stale ? decideMemory(memory.id, true, true) : decideMemory(memory.id, true))}>
+        {stale ? L('ui.memory.useSuggestion') : L('ui.memory.keep')}
+      </button>
+      <button className="text-btn" onClick={() => decideMemory(memory.id, false)}>
+        {stale && current ? L('ui.memory.keepCurrent') : L('ui.memory.discard')}
+      </button>
+    </Line>
+  )
+}
+
+function Line({ memory, searchable, shown, note, children }: { memory: Memory; searchable?: boolean; shown?: boolean; note?: ReactNode; children?: ReactNode }): ReactNode {
   const previous = useStore((s) => (memory.replaces ? s.memories.find((m) => m.id === memory.replaces) : undefined))
   const [showPrev, setShowPrev] = useState(false)
   return (
     <div className={`read-line ${shown ? 'is-shown' : ''}`}>
       <p>{memory.text}</p>
-      {showPrev && previous && <p className="read-line__prev">{L('ui.memory.before')}: {previous.text}</p>}
+      {note ?? (showPrev && previous && <p className="read-line__prev">{L('ui.memory.before')}: {previous.text}</p>)}
       <div className="read-line__meta">
         <Meta memory={memory} searchable={searchable} />
-        {previous && (
+        {!note && previous && (
           <button className="text-btn" onClick={() => setShowPrev(!showPrev)}>
             {showPrev ? L('ui.memory.hidePreviousVersion') : L('ui.memory.viewPreviousVersion')}
           </button>

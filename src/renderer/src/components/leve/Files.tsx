@@ -9,7 +9,7 @@ import { L, locale } from '../../../../shared/lang'
 import type { DocFolder } from '../../../../shared/docs'
 import { personScope, type WikiPageInfo } from '../../../../shared/types'
 import { call } from '../../rpc'
-import { addMemory, amAdmin, decideMemory, forgetMemory, navigate, personName, teamMode, useStore } from '../../store'
+import { addMemory, amAdmin, currentMemory, decideMemory, forgetMemory, navigate, personName, staleMemory, teamMode, useStore } from '../../store'
 import { FileBadge } from '../docs/doc-ui'
 import { childFolders, countIn, folderColor, liveDocs, pathText, useActors, useDocs } from '../docs/useDocs'
 import { useInboxUpload, ACCEPT } from '../docs/upload'
@@ -272,21 +272,31 @@ function Knows({ page }: { page?: string }): ReactNode {
           </label>
           <input id="lv-teach" value={text} placeholder={L('ui.leve.files.teachSomethingAboutYouEG')} onChange={(e) => setText(e.target.value)} />
         </form>
-        {noticed.map((m) => (
-          <div key={m.id} className="lv-card lv-noticed">
-            <Face agentId={m.agentId} size={26} />
-            <span className="grow">
-              <span className="lv-muted lv-small">{m.agentId ? L('ui.leve.files.teamNoticed', { name: agents.find((a) => a.id === m.agentId)?.name, hasName: agents.find((a) => a.id === m.agentId)?.name != null }) : L('ui.leve.files.learnedInConversations')}</span>
-              <span className="lv-block-text">{m.text}</span>
-            </span>
-            <button className="lv-btn lv-btn--go lv-btn--small" onClick={() => decideMemory(m.id, true)}>
-              {L('ui.leve.files.keep')}
-            </button>
-            <button className="lv-btn lv-btn--small lv-noticed__no" onClick={() => decideMemory(m.id, false)}>
-              {L('ui.leve.files.no')}
-            </button>
-          </div>
-        ))}
+        {noticed.map((m) => {
+          const current = currentMemory(memories, m)
+          const stale = staleMemory(memories, m)
+          return (
+            <div key={m.id} className="lv-card lv-noticed">
+              <Face agentId={m.agentId} size={26} />
+              <span className="grow">
+                <span className="lv-muted lv-small">{m.agentId ? L('ui.leve.files.teamNoticed', { name: agents.find((a) => a.id === m.agentId)?.name, hasName: agents.find((a) => a.id === m.agentId)?.name != null }) : L('ui.leve.files.learnedInConversations')}</span>
+                <span className="lv-block-text">{m.text}</span>
+                {stale && (
+                  <span className="lv-muted lv-small">
+                    {L('ui.memory.changedSinceTheSuggestion')}
+                    {current && ` ${L('ui.memory.currentValue', { text: current.text })}`}
+                  </span>
+                )}
+              </span>
+              <button className="lv-btn lv-btn--go lv-btn--small" onClick={() => (stale ? decideMemory(m.id, true, true) : decideMemory(m.id, true))}>
+                {stale ? L('ui.memory.useSuggestion') : L('ui.leve.files.keep')}
+              </button>
+              <button className="lv-btn lv-btn--small lv-noticed__no" onClick={() => decideMemory(m.id, false)}>
+                {stale && current ? L('ui.memory.keepCurrent') : L('ui.leve.files.no')}
+              </button>
+            </div>
+          )
+        })}
         <div className="lv-list">
           {about.length === 0 && <p className="lv-calm">{L('ui.leve.files.nothingYetWhatYouTeachAnd')}</p>}
           {about.map((m) => (

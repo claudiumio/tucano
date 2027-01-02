@@ -194,7 +194,7 @@ export interface Api {
   addMemory(p: { scope: MemoryScope; text: string }): void
   editMemory(p: { id: string; text: string }): void
   confirmMemory(p: { id: string }): void // "still valid"
-  decideMemory(p: { id: string; accept: boolean }): void // a pending one
+  decideMemory(p: { id: string; accept: boolean; replace?: boolean }): void // a pending one; replace: apply over the current value after seeing it changed
   forgetMemory(p: { id: string; reason?: string }): void
   purgeMemory(p: { id: string }): void // removes even the record that it was forgotten
   editSummary(p: { conversationId: string; text: string }): void

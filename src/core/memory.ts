@@ -693,6 +693,7 @@ export class Memories {
       conversationId: p.conversationId,
       messageIds: p.messageIds,
       replaces: p.replaces,
+      replacesText: p.replaces ? this.deps.db.memory(p.replaces)?.text : undefined,
       ...(p.privateTo ? { privateTo: p.privateTo } : {}),
       createdAt: now,
       confirmedAt: now
@@ -756,13 +757,21 @@ export class Memories {
     if (m?.state === 'active') this.save({ ...m, confirmedAt: Date.now() })
   }
 
-  decide(id: string, accept: boolean): void {
+  decide(id: string, accept: boolean, replace = false): void {
     const m = this.deps.db.memory(id)
     if (m?.state !== 'pending') return
     if (!accept) return this.remove(id) // a discarded suggestion was never a memory
-    const memory: Memory = { ...m, state: 'active', confirmedAt: Date.now() }
-    this.save(memory)
-    this.archiveReplaced(memory)
+    this.deps.db.tx(() => {
+      const now = this.deps.db.memory(id)
+      if (now?.state !== 'pending') return
+      if (now.replaces && !replace) {
+        const old = this.deps.db.memory(now.replaces)
+        if (!old || old.state !== 'active' || (now.replacesText !== undefined && old.text !== now.replacesText)) return
+      }
+      const memory: Memory = { ...now, state: 'active', confirmedAt: Date.now() }
+      this.save(memory)
+      this.archiveReplaced(memory)
+    })
   }
 
   // Keeps the text as a record, so it is not learned again.
@@ -782,8 +791,19 @@ export class Memories {
   }
 
   private archiveReplaced(m: Memory): void {
-    const old = m.replaces ? this.deps.db.memory(m.replaces) : undefined
-    if (old?.state === 'active') this.save({ ...old, state: 'archived' })
+    if (!m.replaces) return
+    const replaced = new Set([m.replaces])
+    const all = this.deps.db.memories()
+    for (let added = true; added; ) {
+      added = false
+      for (const x of all) {
+        if (x.id !== m.id && !replaced.has(x.id) && x.replaces && replaced.has(x.replaces)) {
+          replaced.add(x.id)
+          added = true
+        }
+      }
+    }
+    for (const x of all) if (replaced.has(x.id) && x.state === 'active') this.save({ ...x, state: 'archived' })
   }
 
   private save(m: Memory): void {

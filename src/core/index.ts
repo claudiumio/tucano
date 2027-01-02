@@ -4587,7 +4587,7 @@ const api: Handlers = {
   },
   editMemory: ({ id, text }, ctx) => (ownMemory(ctx, id), memory.edit(id, text)),
   confirmMemory: ({ id }, ctx) => (ownMemory(ctx, id), memory.confirm(id)),
-  decideMemory: ({ id, accept }, ctx) => (ownMemory(ctx, id), memory.decide(id, accept)),
+  decideMemory: ({ id, accept, replace }, ctx) => (ownMemory(ctx, id), memory.decide(id, accept, replace === true)),
   forgetMemory: ({ id, reason }, ctx) => (ownMemory(ctx, id), memory.forget(id, reason?.trim() || undefined)),
   purgeMemory: ({ id }, ctx) => (ownMemory(ctx, id), memory.purge(id)),
   // The agents read it as the conversation so far: a channel's is its managers' to write.

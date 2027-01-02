@@ -7,7 +7,7 @@ import { L, locale } from '../../../../shared/lang'
 import { isTeam, type Agent, type Approval } from '../../../../shared/types'
 import { parseActor } from '../../../../shared/docs'
 import { agentNow, type AgentNow } from '../../agent-card'
-import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, decideApproval, decideMemory, decideSkill, ensureTuca, navigate, personById, personName, sendMessage, teamMode, toast, useStore } from '../../store'
+import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, currentMemory, decideApproval, decideMemory, decideSkill, ensureTuca, navigate, personById, personName, sendMessage, staleMemory, teamMode, toast, useStore } from '../../store'
 import { resetsIn } from '../../../../shared/quota-window'
 import { asksAccount, asksKey, leveArgs, leveWhat, noWayBack, verbOf } from './what'
 import { setComposerDraft, useDictation, VoiceButton } from '../Conversation'
@@ -251,6 +251,7 @@ export function Face({ agentId, size = 40 }: { agentId?: string; size?: number }
 
 function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
   const name = useStore((s) => s.agents.find((a) => a.id === need.agentId)?.name ?? 'Tuca')
+  const memories = useStore((s) => s.memories)
   const role = useStore((s) => s.agents.find((a) => a.id === need.agentId)?.role ?? '')
   const [busy, setBusy] = useState(false)
   // With a team: whose request it is (when not mine), why it is mine to decide, who called me and where.
@@ -407,14 +408,17 @@ function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
     )
   } else if (need.kind === 'memory' && need.memory) {
     const memory = need.memory
+    const current = currentMemory(memories, memory)
+    const stale = staleMemory(memories, memory)
     title = need.agentId ? L('ui.leve.home.nameNoticed', { name }) : L('ui.leve.home.iLearnedThisAboutYou')
+    if (stale) text = `${memory.text} ${L('ui.memory.changedSinceTheSuggestion')}${current ? ` ${L('ui.memory.currentValue', { text: current.text })}` : ''}`
     actions = (
       <>
-        <button className="lv-btn lv-btn--go" onClick={() => decideMemory(memory.id, true)}>
-          {L('ui.leve.home.keep')}
+        <button className="lv-btn lv-btn--go" onClick={() => (stale ? decideMemory(memory.id, true, true) : decideMemory(memory.id, true))}>
+          {stale ? L('ui.memory.useSuggestion') : L('ui.leve.home.keep')}
         </button>
         <button className="lv-btn" onClick={() => decideMemory(memory.id, false)}>
-          {L('ui.leve.home.noNeed')}
+          {stale && current ? L('ui.memory.keepCurrent') : L('ui.leve.home.noNeed')}
         </button>
       </>
     )

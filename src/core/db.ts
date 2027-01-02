@@ -1083,7 +1083,9 @@ const COLUMNS: [string, string, string][] = [
   ['messages', 'version', 'INTEGER'],
   ['messages', 'versions', 'INTEGER'],
   // An agent whose skill proposals apply on their own (Agent.skillsAuto): 1; unset, each waits for a yes.
-  ['agents', 'skills_auto', 'INTEGER']
+  ['agents', 'skills_auto', 'INTEGER'],
+  // The superseded memory's text when a suggestion was made (Memory.replacesText).
+  ['memories', 'replaces_text', 'TEXT']
 ]
 
 // A version of a message put away (message_versions): what the message itself said, and the rows of what followed it.
@@ -3246,6 +3248,7 @@ export class Db {
       conversationId: r['conversation_id'] ? str(r['conversation_id']) : undefined,
       messageIds: JSON.parse(str(r['message_ids']) || '[]') as string[],
       replaces: r['replaces'] ? str(r['replaces']) : undefined,
+      replacesText: r['replaces_text'] ? str(r['replaces_text']) : undefined,
       reason: r['reason'] ? str(r['reason']) : undefined,
       ...(r['private_to'] ? { privateTo: str(r['private_to']) } : {}),
       createdAt: Number(r['created_at']),
@@ -3275,11 +3278,11 @@ export class Db {
   saveMemory(m: Memory): void {
     this.db
       .prepare(
-        `INSERT INTO memories (id, scope, text, state, origin, agent_id, conversation_id, message_ids, replaces, reason, private_to, created_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO memories (id, scope, text, state, origin, agent_id, conversation_id, message_ids, replaces, replaces_text, reason, private_to, created_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET text = excluded.text, state = excluded.state, reason = excluded.reason, private_to = excluded.private_to, confirmed_at = excluded.confirmed_at`
       )
-      .run(m.id, this.scopeOf(m.scope), m.text, m.state, m.origin, m.agentId ?? null, m.conversationId ?? null, JSON.stringify(m.messageIds), m.replaces ?? null, m.reason ?? null, m.privateTo ?? null, m.createdAt, m.confirmedAt)
+      .run(m.id, this.scopeOf(m.scope), m.text, m.state, m.origin, m.agentId ?? null, m.conversationId ?? null, JSON.stringify(m.messageIds), m.replaces ?? null, m.replacesText ?? null, m.reason ?? null, m.privateTo ?? null, m.createdAt, m.confirmedAt)
   }
 
   deleteMemory(id: string): void {

@@ -1093,6 +1093,18 @@ export const liveBrowserOn = (s: State, message: Message): boolean => {
   return status === 'working' || status === 'waiting_approval' || !!browserOf(s, agentId, message.conversationId)?.shown
 }
 export const pendingMemories = (s: State): Memory[] => s.memories.filter((m) => m.state === 'pending')
+// A pending suggestion whose original memory changed or is no longer active needs a new decision.
+export const staleMemory = (memories: Memory[], m: Memory): boolean => {
+  if (m.state !== 'pending' || !m.replaces) return false
+  const old = memories.find((x) => x.id === m.replaces)
+  return !old || old.state !== 'active' || (m.replacesText !== undefined && old.text !== m.replacesText)
+}
+export const currentMemory = (memories: Memory[], m: Memory): Memory | undefined => {
+  if (!m.replaces) return undefined
+  const old = memories.find((x) => x.id === m.replaces)
+  if (old?.state === 'active') return old
+  return memories.find((x) => x.state === 'active' && x.replaces === m.replaces)
+}
 // A message of this window's person (one from before people has no id to compare, and was the owner's: theirs too).
 export const isMine = (s: Pick<State, 'you'>, a: Message['author']): boolean => a.kind === 'person' && (!s.you || a.id === s.you)
 // Another person's name, as the conversation shows it.
@@ -1612,7 +1624,8 @@ const memoryFailed = (): string => L('ui.store.iCouldntSaveTheMemory')
 export const addMemory = (scope: MemoryScope, text: string): void => void fire(memoryFailed(), 'addMemory', { scope, text })
 export const editMemory = (id: string, text: string): void => void fire(memoryFailed(), 'editMemory', { id, text })
 export const confirmMemory = (id: string): void => void fire(memoryFailed(), 'confirmMemory', { id })
-export const decideMemory = (id: string, accept: boolean): void => void fire(memoryFailed(), 'decideMemory', { id, accept })
+export const decideMemory = (id: string, accept: boolean, replace?: boolean): void =>
+  void fire(memoryFailed(), 'decideMemory', { id, accept, ...(replace ? { replace } : {}) })
 export const forgetMemory = (id: string, reason?: string): void => void fire(L('ui.store.iCouldntForgetTheMemory'), 'forgetMemory', { id, reason })
 export const purgeMemory = (id: string): void => void fire(L('ui.store.iCouldntDeleteTheMemory'), 'purgeMemory', { id })
 export const editSummary = (conversationId: string, text: string): void => void fire(L('ui.store.iCouldntSaveTheSummary'), 'editSummary', { conversationId, text })

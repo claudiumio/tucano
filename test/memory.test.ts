@@ -364,6 +364,79 @@ describe('remember (long term)', () => {
   })
 })
 
+describe('a suggestion over a memory that changed', () => {
+  const suggest = (oldId: string, text: string): string =>
+    memory.remember(db.agent('a1')!, db.conversation('d1')!, { text, about: 'user', replaces: oldId }).memory!.id
+  const original = (): string => db.memories({ state: 'active' }).find((m) => m.text === 'Delivery is at 9am')!.id
+
+  beforeEach(() => {
+    db.saveAgent(agent('a1', 'lia', { memory: 'approve' }))
+    memory.add(personScope(db.ownerId()), 'Delivery is at 9am')
+  })
+
+  it('accepting after a manual edit leaves the edit active until a new decision', () => {
+    const pending = suggest(original(), 'Delivery is at 10am')
+    memory.edit(original(), 'Delivery is at 12pm')
+
+    memory.decide(pending, true)
+    expect(active()).toEqual(['Delivery is at 12pm'])
+    expect(db.memory(pending)?.state).toBe('pending')
+
+    memory.decide(pending, false)
+    expect(db.memory(pending)).toBeUndefined()
+    expect(active()).toEqual(['Delivery is at 12pm'])
+  })
+
+  it('a new explicit decision can replace the current value', () => {
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+    memory.edit(old, 'Delivery is at 12pm')
+
+    memory.decide(pending, true, true)
+    expect(active()).toEqual(['Delivery is at 10am'])
+    expect(db.memory(old)?.state).toBe('archived')
+  })
+
+  it('two suggestions over the same original cannot both stay active', () => {
+    const old = original()
+    const first = suggest(old, 'Delivery is at 10am')
+    const second = suggest(old, 'Delivery is at 11am')
+
+    memory.decide(first, true)
+    memory.decide(second, true)
+    expect(active()).toEqual(['Delivery is at 10am'])
+    expect(db.memory(second)?.state).toBe('pending')
+
+    memory.decide(second, true, true)
+    expect(active()).toEqual(['Delivery is at 11am'])
+  })
+
+  it('does not revive a forgotten original by accepting a stale suggestion', () => {
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+    memory.forget(old, 'no longer true')
+
+    memory.decide(pending, true)
+    expect(db.memory(old)?.state).toBe('forgotten')
+    expect(active()).toEqual([])
+    expect(db.memory(pending)?.state).toBe('pending')
+
+    memory.decide(pending, true, true)
+    expect(db.memory(old)?.state).toBe('forgotten')
+    expect(active()).toEqual(['Delivery is at 10am'])
+  })
+
+  it('accepting over an unchanged original still works and leaves unrelated memories alone', () => {
+    memory.add(personScope(db.ownerId()), 'Uses vim')
+    const old = original()
+    const pending = suggest(old, 'Delivery is at 10am')
+
+    memory.decide(pending, true)
+    expect(active().sort()).toEqual(['Delivery is at 10am', 'Uses vim'])
+    expect(db.memory(old)?.state).toBe('archived')
+  })
+})
+
 describe('extraction', () => {
   function chat(): void {
     put('c1', { kind: 'agent', id: 'a1' }, 'eu prefiro tabs, aliás')
