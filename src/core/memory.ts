@@ -6,8 +6,9 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
+import { UserError } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
-import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
+import { ENGINES, MAX_MEMORY_CHARS, memoryLength, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
 import type { Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
@@ -22,7 +23,6 @@ const THREAD_HORIZON_MS = 24 * 60 * 60_000 // threads quiet for longer were swep
 const SWEEP_BATCH = 3
 const MAX_CHUNK = 200 // messages one consolidation reads at most: a long backlog goes in parts
 const REBUILD_BATCH = 40 // a summary made again from scratch, this many messages a time
-const MAX_MEMORY_CHARS = 500
 export const RECALL_MAX = 3 // older memories one message brings back on its own: each costs its text on that reply
 const RECALL_TERMS = 60 // of a long message, the first words that say something
 
@@ -128,7 +128,7 @@ export function parseConsolidation(text: string): { summary: string; ops: Op[] }
   const ops: Op[] = []
   for (const raw of Array.isArray(memories) ? memories : []) {
     const o = (raw ?? {}) as Record<string, unknown>
-    const text = typeof o['text'] === 'string' ? o['text'].trim().slice(0, MAX_MEMORY_CHARS) : ''
+    const text = typeof o['text'] === 'string' ? [...o['text'].trim()].slice(0, MAX_MEMORY_CHARS).join('') : ''
     const id = typeof o['id'] === 'string' ? o['id'] : ''
     const evidence = Array.isArray(o['evidence']) ? o['evidence'].filter((n): n is number => Number.isInteger(n)) : []
     if (o['op'] === 'add' && text) ops.push({ op: 'add', text, evidence })
@@ -706,7 +706,7 @@ export class Memories {
   remember(agent: Agent, conv: Conversation, args: Record<string, unknown>, personId = this.deps.db.ownerId()): { memory?: Memory; reply: string; label?: string; error?: boolean } {
     const text = typeof args['text'] === 'string' ? args['text'].trim() : ''
     if (!text) return { reply: L('core.memory.missingTheMemorysText'), error: true }
-    if (text.length > MAX_MEMORY_CHARS) return { reply: L('core.memory.memoryTooLongUseUpToMaxmemorychars', { maxMemoryChars: MAX_MEMORY_CHARS }), error: true }
+    if (memoryLength(text) > MAX_MEMORY_CHARS) return { reply: L('core.memory.memoryTooLongUseUpToMaxmemorychars', { maxMemoryChars: MAX_MEMORY_CHARS }), error: true }
     const theirs = personScope(personId)
     const scope: MemoryScope = args['about'] === 'agent' ? agent.id : theirs
     if (scope === theirs && this.namesSomeoneElse(text, personId))
@@ -733,21 +733,28 @@ export class Memories {
       : { memory: r.memory, label: L('core.memory.wantsToSaveToMemory'), reply: L('core.memory.itBecameARequestTheUserDecides') }
   }
 
+  private checkLength(text: string): void {
+    if (memoryLength(text) > MAX_MEMORY_CHARS) throw new UserError(L('core.memory.memoryTooLongUseUpToMaxmemorychars', { maxMemoryChars: MAX_MEMORY_CHARS }))
+  }
+
   add(scope: MemoryScope, text: string): void {
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = text.trim()
+    this.checkLength(clean)
     if (clean) this.propose({ scope, text: clean, origin: 'me', messageIds: [], active: true })
   }
 
   // Sent by a person's harness over MCP (src/core/mcp.ts): their AI wrote it and may have read it
   // elsewhere, so it waits for them to accept it, like an agent's proposal does.
   suggest(scope: MemoryScope, text: string): void {
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = text.trim()
+    this.checkLength(clean)
     if (clean) this.propose({ scope, text: clean, origin: 'me', messageIds: [], active: false })
   }
 
   edit(id: string, text: string): void {
     const m = this.deps.db.memory(id)
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = text.trim()
+    this.checkLength(clean)
     if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, confirmedAt: Date.now() })
   }
 

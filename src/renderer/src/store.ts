@@ -1189,13 +1189,18 @@ export function dismissToast(id: number): void {
 
 // An action nobody waits on: if the core says no, a toast says what didn't happen, and why.
 // With the core down the banner already says it.
-function fire<M extends Method>(failed: string, method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<void> {
+function attempt<M extends Method>(failed: string, method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<boolean> {
   return call(method, ...params).then(
-    () => {},
+    () => true,
     (e: unknown) => {
       if (!state.coreDown) toast(`${failed} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+      return false
     }
   )
+}
+
+function fire<M extends Method>(failed: string, method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<void> {
+  return attempt(failed, method, ...params).then(() => {})
 }
 
 // ---------- actions ----------
@@ -1609,8 +1614,8 @@ export const decideApproval = async (id: string, decision: 'approved' | 'refused
 }
 
 const memoryFailed = (): string => L('ui.store.iCouldntSaveTheMemory')
-export const addMemory = (scope: MemoryScope, text: string): void => void fire(memoryFailed(), 'addMemory', { scope, text })
-export const editMemory = (id: string, text: string): void => void fire(memoryFailed(), 'editMemory', { id, text })
+export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => attempt(memoryFailed(), 'addMemory', { scope, text })
+export const editMemory = (id: string, text: string): Promise<boolean> => attempt(memoryFailed(), 'editMemory', { id, text })
 export const confirmMemory = (id: string): void => void fire(memoryFailed(), 'confirmMemory', { id })
 export const decideMemory = (id: string, accept: boolean): void => void fire(memoryFailed(), 'decideMemory', { id, accept })
 export const forgetMemory = (id: string, reason?: string): void => void fire(L('ui.store.iCouldntForgetTheMemory'), 'forgetMemory', { id, reason })

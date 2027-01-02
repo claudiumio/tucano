@@ -7311,6 +7311,7 @@
   "ui.memory.stillTrue": "Ainda valem?",
   "ui.memory.stillTrue2": "Ainda vale",
   "ui.memory.teachItSomethingAboutYou": "Ensinar algo sobre você. Ex.: {me} prefere PRs pequenos.",
+  "ui.memory.tooLongRemoveN": "Remova {n, plural, one {# caractere} other {# caracteres}}.",
   "ui.memory.viewPreviousVersion": "Ver a anterior",
   "ui.memory.whatTheAgentsKnowAboutYou": "O que os agentes sabem sobre você e o seu trabalho.",
   "ui.memory.you": "Você",

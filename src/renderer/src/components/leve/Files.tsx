@@ -259,11 +259,11 @@ function Knows({ page }: { page?: string }): ReactNode {
         <h2 className="lv-h2">{L('ui.leve.files.aboutYou')}</h2>
         <form
           className="lv-teach"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
-            if (!text.trim()) return
-            addMemory('me', text.trim())
-            setText('')
+            const clean = text.trim()
+            if (!clean) return
+            if ((await addMemory('me', clean)) !== false) setText('')
           }}
         >
           <Icon name="plus" size={15} />
